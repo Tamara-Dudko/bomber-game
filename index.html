@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Bomber Game</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="wrap">
+    <h1>Bomber Game</h1>
+    <div id="hud">
+      <span>Level: <b id="level">1</b>/10</span>
+      <span>Lives: <b id="lives">3</b></span>
+      <span>Bombs: <b id="bombCount">1</b></span>
+      <span>Range: <b id="bombRange">2</b></span>
+      <span>Enemies: <b id="enemyCount">0</b></span>
+    </div>
+    <canvas id="game" width="600" height="520"></canvas>
+    <div id="overlay" class="hidden">
+      <div id="overlayText"></div>
+      <button id="restartBtn">Restart</button>
+    </div>
+    <div id="help">
+      Move: Arrow Keys / WASD &nbsp;|&nbsp; Drop Bomb: Space &nbsp;|&nbsp; Pick up powerups from broken crates
+    </div>
+  </div>
+  <script src="game.js"></script>
+</body>
+</html>
