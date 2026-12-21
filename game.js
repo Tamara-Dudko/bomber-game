@@ -16,7 +16,6 @@
   const ENEMY_BASE_SPEED = 85; // px/s
   const INVULN_TIME = 1700;
   const LEVEL_START_GRACE = 1000;
-  const LEVEL_CLEAR_DELAY = 1500;
   const MAX_LEVEL = 10;
   const HITBOX_INSET = 7;
 
@@ -362,9 +361,6 @@
 
     update(dt) {
       if (this.state === "levelClear") {
-        if (performance.now() - this.levelClearAt >= LEVEL_CLEAR_DELAY) {
-          this.loadLevel(this.level + 1);
-        }
         return;
       }
       if (this.state !== "playing") return;
@@ -431,8 +427,10 @@
           this.showOverlay("You Beat All 10 Levels!");
         } else {
           this.state = "levelClear";
-          this.levelClearAt = performance.now();
-          this.showOverlay(`Level ${this.level} Cleared!`);
+          this.showOverlay(
+            `Level ${this.level} Cleared!\nPress Space or Enter to continue`,
+            false
+          );
         }
       }
       this.updateHud();
@@ -459,8 +457,9 @@
       return open[Math.floor(Math.random() * open.length)];
     }
 
-    showOverlay(text) {
+    showOverlay(text, showRestart = true) {
       overlayTextEl.textContent = text;
+      restartBtn.style.display = showRestart ? "" : "none";
       overlayEl.classList.remove("hidden");
     }
 
@@ -613,11 +612,15 @@
   }
 
   window.addEventListener("keydown", (e) => {
-    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"].includes(e.code)) {
+    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", "Enter"].includes(e.code)) {
       e.preventDefault();
     }
     if (!game) return;
     game.keys[e.code] = true;
+    if (game.state === "levelClear" && (e.code === "Space" || e.code === "Enter")) {
+      game.loadLevel(game.level + 1);
+      return;
+    }
     if (e.code === "Space" && !game.spacePressed) {
       game.spacePressed = true;
       game.placeBomb();
