@@ -524,6 +524,7 @@ import {
       const eyeY = off.dy * 4;
       ctx.beginPath();
       ctx.arc(eyeX - 4, eyeY - 2, 3, 0, Math.PI * 2);
+      ctx.moveTo(eyeX + 4 + 3, eyeY - 2);
       ctx.arc(eyeX + 4, eyeY - 2, 3, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
@@ -541,12 +542,13 @@ import {
 
       // Ghost silhouette: dome top + wavy scalloped bottom
       ctx.beginPath();
-      // anticlockwise=false → clockwise on screen, passes over the top in canvas (y-down) coordinates
+      // In canvas (y-down) coords angles increase clockwise, so anticlockwise=false sweeps
+      // π→3π/2→2π which passes over the top of the screen — drawing the dome, not an inverted U.
       ctx.arc(0, -r * 0.1, r * 0.9, Math.PI, 0, false);
       ctx.lineTo(r * 0.9, r * 0.7);
-      ctx.quadraticCurveTo( r * 0.6,  r * 1.05,  r * 0.3, r * 0.7);
+      ctx.quadraticCurveTo( r * 0.9,  r * 1.05,  r * 0.3, r * 0.7);
       ctx.quadraticCurveTo( 0,        r * 1.05, -r * 0.3, r * 0.7);
-      ctx.quadraticCurveTo(-r * 0.6,  r * 1.05, -r * 0.9, r * 0.7);
+      ctx.quadraticCurveTo(-r * 0.9,  r * 1.05, -r * 0.9, r * 0.7);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -563,11 +565,13 @@ import {
 
       // Dark pupils — offset in the entity's facing direction
       const off = dirVec(entity.dir);
+      const px = off.dx * r * 0.09;
+      const py = off.dy * r * 0.12;
       ctx.fillStyle = "#222";
       ctx.beginPath();
-      ctx.arc(-eyeSpacing + off.dx * 3, eyeY + off.dy * 3, r * 0.09, 0, Math.PI * 2);
-      ctx.moveTo(eyeSpacing + off.dx * 3 + r * 0.09, eyeY + off.dy * 3);
-      ctx.arc( eyeSpacing + off.dx * 3, eyeY + off.dy * 3, r * 0.09, 0, Math.PI * 2);
+      ctx.arc(-eyeSpacing + px, eyeY + py, r * 0.09, 0, Math.PI * 2);
+      ctx.moveTo(eyeSpacing + px + r * 0.09, eyeY + py);
+      ctx.arc( eyeSpacing + px, eyeY + py, r * 0.09, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.restore();
