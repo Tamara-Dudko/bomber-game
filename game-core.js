@@ -14,6 +14,20 @@ export const MAX_LEVEL = 10;
 export const HITBOX_INSET = 7;
 export const DEATH_DURATION = 800;
 
+export const MAX_BOMBS      = 8;
+export const MAX_BOMB_RANGE = 8;
+export const MAX_SPEED_MUL  = 1.8;
+
+export function pickItemType(roll, maxedTypes = new Set()) {
+  let type = null;
+  if      (roll < 0.14) type = "bomb";
+  else if (roll < 0.28) type = "range";
+  else if (roll < 0.40) type = "speed";
+  else if (roll < 0.45) type = "life";
+  if (type && maxedTypes.has(type)) return null;
+  return type;
+}
+
 export const PLAYER_SPAWN = [1, 1];
 
 export const ENEMY_SPAWN_CANDIDATES = [
