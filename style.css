@@ -85,3 +85,9 @@ canvas {
   font-size: 13px;
   color: #aaa;
 }
+
+#version {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #aaa;
+}
