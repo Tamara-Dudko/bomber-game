@@ -1,127 +1,28 @@
+import {
+  COLS, ROWS, CELL, TILE,
+  BOMB_TIMER, EXPLOSION_DURATION, PLAYER_SPEED, INVULN_TIME, LEVEL_START_GRACE,
+  MAX_LEVEL, HITBOX_INSET, DEATH_DURATION,
+  PLAYER_SPAWN, ENEMY_SPAWN_CANDIDATES,
+  getLevelConfig, buildGrid, cellCenter, rectsOverlap, randomDir, dirVec, Entity,
+} from "./game-core.js";
+
 (() => {
   "use strict";
 
   const canvas = document.getElementById("game");
   const ctx = canvas.getContext("2d");
 
-  const COLS = 15;
-  const ROWS = 13;
-  const CELL = 40;
-
-  const TILE = { EMPTY: 0, WALL: 1, SOFT: 2 };
-
-  const BOMB_TIMER = 2000;
-  const EXPLOSION_DURATION = 450;
-  const PLAYER_SPEED = 150; // px/s
-  const ENEMY_BASE_SPEED = 85; // px/s
-  const INVULN_TIME = 1700;
-  const LEVEL_START_GRACE = 1000;
-  const MAX_LEVEL = 10;
-  const HITBOX_INSET = 7;
-
-  function getLevelConfig(level) {
-    return {
-      enemyCount: Math.min(8, 3 + Math.floor((level - 1) * 0.6)),
-      enemySpeedBase: ENEMY_BASE_SPEED + (level - 1) * 6,
-      chaseBias: Math.min(0.7, 0.35 + (level - 1) * 0.035),
-      softDensity: Math.min(0.72, 0.6 + (level - 1) * 0.012),
-    };
-  }
-
   const levelEl = document.getElementById("level");
   const livesEl = document.getElementById("lives");
   const bombCountEl = document.getElementById("bombCount");
   const bombRangeEl = document.getElementById("bombRange");
   const enemyCountEl = document.getElementById("enemyCount");
+  const speedEl = document.getElementById("speed");
   const overlayEl = document.getElementById("overlay");
   const overlayTextEl = document.getElementById("overlayText");
   const restartBtn = document.getElementById("restartBtn");
 
   let game = null;
-
-  function isWallCell(row, col) {
-    if (row <= 0 || col <= 0 || row >= ROWS - 1 || col >= COLS - 1) return true;
-    return row % 2 === 0 && col % 2 === 0;
-  }
-
-  const PLAYER_SPAWN = [1, 1];
-
-  // Candidate enemy spawn points: 4 corners + 4 mid-edge points.
-  // loadLevel() uses the first N of these for a given level's enemyCount.
-  const ENEMY_SPAWN_CANDIDATES = [
-    [1, COLS - 2],
-    [ROWS - 2, 1],
-    [ROWS - 2, COLS - 2],
-    [1, Math.floor(COLS / 2)],
-    [ROWS - 2, Math.floor(COLS / 2)],
-    [Math.floor(ROWS / 2), 1],
-    [Math.floor(ROWS / 2), COLS - 2],
-    [Math.floor(ROWS / 2), Math.floor(COLS / 2) + (Math.floor(COLS / 2) % 2 === 0 ? 1 : 0)],
-  ];
-
-  function spawnClearCells([r, c]) {
-    const dr = r <= (ROWS - 1) / 2 ? 1 : -1;
-    const dc = c <= (COLS - 1) / 2 ? 1 : -1;
-    return [
-      [r, c],
-      [r + dr, c],
-      [r, c + dc],
-    ];
-  }
-
-  function buildGrid(level) {
-    const softDensity = getLevelConfig(level).softDensity;
-    const grid = [];
-    const clearCells = new Set();
-    for (const spot of [PLAYER_SPAWN, ...ENEMY_SPAWN_CANDIDATES]) {
-      for (const [r, c] of spawnClearCells(spot)) clearCells.add(`${r},${c}`);
-    }
-    for (let r = 0; r < ROWS; r++) {
-      const row = [];
-      for (let c = 0; c < COLS; c++) {
-        if (isWallCell(r, c)) {
-          row.push(TILE.WALL);
-        } else if (clearCells.has(`${r},${c}`)) {
-          row.push(TILE.EMPTY);
-        } else if (Math.random() < softDensity) {
-          row.push(TILE.SOFT);
-        } else {
-          row.push(TILE.EMPTY);
-        }
-      }
-      grid.push(row);
-    }
-    return grid;
-  }
-
-  function cellCenter(row, col) {
-    return { x: col * CELL + CELL / 2, y: row * CELL + CELL / 2 };
-  }
-
-  class Entity {
-    constructor(row, col, speed) {
-      const c = cellCenter(row, col);
-      this.size = CELL - HITBOX_INSET * 2;
-      this.x = c.x - this.size / 2;
-      this.y = c.y - this.size / 2;
-      this.speed = speed;
-      this.alive = true;
-      this.dir = "down";
-    }
-    get centerCol() {
-      return Math.floor((this.x + this.size / 2) / CELL);
-    }
-    get centerRow() {
-      return Math.floor((this.y + this.size / 2) / CELL);
-    }
-    rect() {
-      return { x: this.x, y: this.y, w: this.size, h: this.size };
-    }
-  }
-
-  function rectsOverlap(a, b) {
-    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-  }
 
   class Game {
     constructor() {
@@ -146,6 +47,8 @@
       this.bombs = [];
       this.explosions = [];
       this.items = [];
+      this.debris = [];
+      this.dyingEnemies = [];
 
       const spawnCenter = cellCenter(PLAYER_SPAWN[0], PLAYER_SPAWN[1]);
       this.player.x = spawnCenter.x - this.player.size / 2;
@@ -156,7 +59,7 @@
       this.enemies = [];
       const spawns = ENEMY_SPAWN_CANDIDATES.slice(0, config.enemyCount);
       for (const [r, c] of spawns) {
-        if (this.grid[r][c] === TILE.WALL) continue;
+        if (this.grid[r][c] !== TILE.EMPTY) continue;
         const e = new Entity(r, c, config.enemySpeedBase + Math.random() * 40);
         e.changeDirAt = 0;
         e.dir = randomDir();
@@ -174,6 +77,7 @@
       bombCountEl.textContent = this.player.maxBombs;
       bombRangeEl.textContent = this.player.bombRange;
       enemyCountEl.textContent = this.enemies.filter((e) => e.alive).length;
+      speedEl.textContent = (this.player.speedMul || 1).toFixed(1);
     }
 
     tileSolid(row, col) {
@@ -290,13 +194,15 @@
           cells.push({ row: r, col: c });
           if (t === TILE.SOFT) {
             this.grid[r][c] = TILE.EMPTY;
+            this.debris.push({ row: r, col: c, startedAt: performance.now() });
             this.maybeSpawnItem(r, c);
             break;
           }
-          // chain react other bombs occupying this cell
+          // chain react other bombs occupying this cell, then stop this ray
           const other = this.bombs.find((b) => b.row === r && b.col === c && !b.exploded);
           if (other) {
             this.explodeBomb(other);
+            break;
           }
         }
       }
@@ -360,9 +266,6 @@
     }
 
     update(dt) {
-      if (this.state === "levelClear") {
-        return;
-      }
       if (this.state !== "playing") return;
       const now = performance.now();
 
@@ -381,10 +284,6 @@
       if (this.keys["ArrowRight"] || this.keys["KeyD"]) dx += 1;
       if (this.keys["ArrowUp"] || this.keys["KeyW"]) dy -= 1;
       if (this.keys["ArrowDown"] || this.keys["KeyS"]) dy += 1;
-      if (dx !== 0 && dy !== 0) {
-        // prefer last dominant axis for nicer corridor movement
-        dy = 0;
-      }
       if (dx !== 0 || dy !== 0) {
         this.player.dir = dx > 0 ? "right" : dx < 0 ? "left" : dy > 0 ? "down" : "up";
         this.moveEntity(this.player, dx, dy, dt);
@@ -413,6 +312,7 @@
         }
 
         if (explosionRects.some((r) => rectsOverlap(r, enemy.rect()))) {
+          this.dyingEnemies.push({ x: enemy.x, y: enemy.y, size: enemy.size, startedAt: now });
           enemy.alive = false;
         }
 
@@ -421,7 +321,7 @@
         }
       }
 
-      if (this.enemies.length && this.enemies.every((e) => !e.alive)) {
+      if (this.state === "playing" && this.enemies.length && this.enemies.every((e) => !e.alive)) {
         if (this.level >= MAX_LEVEL) {
           this.state = "won";
           this.showOverlay("You Beat All 10 Levels!");
@@ -433,6 +333,8 @@
           );
         }
       }
+      this.debris = this.debris.filter((d) => now - d.startedAt < EXPLOSION_DURATION);
+      this.dyingEnemies = this.dyingEnemies.filter((d) => now - d.startedAt < DEATH_DURATION);
       this.updateHud();
     }
 
@@ -499,13 +401,50 @@
       for (const b of this.bombs) this.drawBomb(b);
 
       const now = performance.now();
+
       for (const e of this.explosions) {
         if (e.until <= now) continue;
         this.drawExplosionTile(e.row, e.col);
       }
 
+      // Destroyed crate debris — shrinks and fades on top of the explosion fire
+      for (const d of this.debris) {
+        const t = Math.min(1, (now - d.startedAt) / EXPLOSION_DURATION);
+        if (t >= 1) continue;
+        const x = d.col * CELL, y = d.row * CELL;
+        const inset = 2 + t * 14;
+        ctx.globalAlpha = 1 - t;
+        ctx.fillStyle = "#b5792f";
+        ctx.fillRect(x + inset, y + inset, CELL - inset * 2, CELL - inset * 2);
+        ctx.globalAlpha = 1;
+      }
+
       for (const enemy of this.enemies) {
         if (enemy.alive) this.drawCharacter(enemy, "#8a2be2", "#4b0082");
+      }
+
+      // Enemy death animation: on-fire flicker then ash fade
+      for (const d of this.dyingEnemies) {
+        const t = Math.min(1, (now - d.startedAt) / DEATH_DURATION);
+        if (t >= 1) continue;
+        const cx = d.x + d.size / 2;
+        const cy = d.y + d.size / 2;
+        ctx.save();
+        ctx.translate(cx, cy);
+        if (t < 0.5) {
+          ctx.fillStyle = Math.floor(now / 80) % 2 === 0 ? "#ff6600" : "#ff2200";
+          ctx.beginPath();
+          ctx.arc(0, 0, d.size / 2, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          const phase = (t - 0.5) / 0.5;
+          ctx.globalAlpha = 1 - phase;
+          ctx.fillStyle = "#888";
+          ctx.beginPath();
+          ctx.arc(0, 0, (d.size / 2) * (1 - phase * 0.85), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
       }
 
       const flashOff = now < this.player.invulnUntil && Math.floor(now / 100) % 2 === 0;
@@ -586,26 +525,6 @@
     }
   }
 
-  function randomDir() {
-    const d = ["up", "down", "left", "right"];
-    return d[Math.floor(Math.random() * d.length)];
-  }
-
-  function dirVec(dir) {
-    switch (dir) {
-      case "up":
-        return { dx: 0, dy: -1 };
-      case "down":
-        return { dx: 0, dy: 1 };
-      case "left":
-        return { dx: -1, dy: 0 };
-      case "right":
-        return { dx: 1, dy: 0 };
-      default:
-        return { dx: 0, dy: 0 };
-    }
-  }
-
   function startGame() {
     game = new Game();
     overlayEl.classList.add("hidden");
@@ -621,7 +540,7 @@
       game.loadLevel(game.level + 1);
       return;
     }
-    if (e.code === "Space" && !game.spacePressed) {
+    if (e.code === "Space" && !game.spacePressed && game.state === "playing") {
       game.spacePressed = true;
       game.placeBomb();
     }
