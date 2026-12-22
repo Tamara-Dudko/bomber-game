@@ -546,7 +546,7 @@ import {
       ctx.lineTo(r * 0.9, r * 0.7);
       ctx.quadraticCurveTo( r * 0.9,  r * 1.05,  r * 0.3, r * 0.7);
       ctx.quadraticCurveTo( 0,        r * 1.05, -r * 0.3, r * 0.7);
-      ctx.quadraticCurveTo(-r * 0.6,  r * 1.05, -r * 0.9, r * 0.7);
+      ctx.quadraticCurveTo(-r * 0.9,  r * 1.05, -r * 0.9, r * 0.7);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -563,11 +563,13 @@ import {
 
       // Dark pupils — offset in the entity's facing direction
       const off = dirVec(entity.dir);
+      const px = off.dx * r * 0.08;
+      const py = off.dy * r * 0.12;
       ctx.fillStyle = "#222";
       ctx.beginPath();
-      ctx.arc(-eyeSpacing + off.dx * r * 0.12, eyeY + off.dy * r * 0.12, r * 0.09, 0, Math.PI * 2);
-      ctx.moveTo(eyeSpacing + off.dx * r * 0.12 + r * 0.09, eyeY + off.dy * r * 0.12);
-      ctx.arc( eyeSpacing + off.dx * r * 0.12, eyeY + off.dy * r * 0.12, r * 0.09, 0, Math.PI * 2);
+      ctx.arc(-eyeSpacing + px, eyeY + py, r * 0.09, 0, Math.PI * 2);
+      ctx.moveTo(eyeSpacing + px + r * 0.09, eyeY + py);
+      ctx.arc( eyeSpacing + px, eyeY + py, r * 0.09, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.restore();
