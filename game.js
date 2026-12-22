@@ -421,7 +421,7 @@ import {
       }
 
       for (const enemy of this.enemies) {
-        if (enemy.alive) this.drawCharacter(enemy, "#8a2be2", "#4b0082");
+        if (enemy.alive) this.drawGhost(enemy, "#8a2be2", "#4b0082");
       }
 
       // Enemy death animation: on-fire flicker then ash fade
@@ -522,6 +522,50 @@ import {
       ctx.arc(eyeX - 4, eyeY - 2, 3, 0, Math.PI * 2);
       ctx.arc(eyeX + 4, eyeY - 2, 3, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+    }
+
+    drawGhost(entity, fill, stroke) {
+      const cx = entity.x + entity.size / 2;
+      const cy = entity.y + entity.size / 2;
+      const r  = entity.size / 2;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.fillStyle   = fill;
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth   = 2;
+
+      // Ghost silhouette: dome top + wavy scalloped bottom
+      ctx.beginPath();
+      // anticlockwise=false → clockwise on screen, passes over the top in canvas (y-down) coordinates
+      ctx.arc(0, -r * 0.1, r * 0.9, Math.PI, 0, false);
+      ctx.lineTo(r * 0.9, r * 0.7);
+      ctx.quadraticCurveTo( r * 0.6,  r * 1.05,  r * 0.3, r * 0.7);
+      ctx.quadraticCurveTo( 0,        r * 1.05, -r * 0.3, r * 0.7);
+      ctx.quadraticCurveTo(-r * 0.6,  r * 1.05, -r * 0.9, r * 0.7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // White oval eyes
+      const eyeY       = -r * 0.2;
+      const eyeSpacing =  r * 0.28;
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.ellipse(-eyeSpacing, eyeY, r * 0.18, r * 0.22, 0, 0, Math.PI * 2);
+      ctx.moveTo(eyeSpacing + r * 0.18, eyeY);
+      ctx.ellipse( eyeSpacing, eyeY, r * 0.18, r * 0.22, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dark pupils — offset in the entity's facing direction
+      const off = dirVec(entity.dir);
+      ctx.fillStyle = "#222";
+      ctx.beginPath();
+      ctx.arc(-eyeSpacing + off.dx * 3, eyeY + off.dy * 3, r * 0.09, 0, Math.PI * 2);
+      ctx.moveTo(eyeSpacing + off.dx * 3 + r * 0.09, eyeY + off.dy * 3);
+      ctx.arc( eyeSpacing + off.dx * 3, eyeY + off.dy * 3, r * 0.09, 0, Math.PI * 2);
+      ctx.fill();
+
       ctx.restore();
     }
   }
