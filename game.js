@@ -24,6 +24,10 @@ import {
   const overlayTextEl = document.getElementById("overlayText");
   const restartBtn = document.getElementById("restartBtn");
 
+  const VERSION = "1.1";
+  const verEl = document.getElementById("version");
+  if (verEl) verEl.textContent = `v${VERSION}`;
+
   let game = null;
 
   class Game {
