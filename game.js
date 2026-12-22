@@ -2,8 +2,10 @@ import {
   COLS, ROWS, CELL, TILE,
   BOMB_TIMER, EXPLOSION_DURATION, PLAYER_SPEED, INVULN_TIME, LEVEL_START_GRACE,
   MAX_LEVEL, HITBOX_INSET, DEATH_DURATION,
+  MAX_BOMBS, MAX_BOMB_RANGE, MAX_SPEED_MUL,
   PLAYER_SPAWN, ENEMY_SPAWN_CANDIDATES,
   getLevelConfig, buildGrid, cellCenter, rectsOverlap, randomDir, dirVec, Entity,
+  pickItemType,
 } from "./game-core.js";
 
 (() => {
@@ -213,12 +215,11 @@ import {
     }
 
     maybeSpawnItem(row, col) {
-      const roll = Math.random();
-      let type = null;
-      if (roll < 0.14) type = "bomb";
-      else if (roll < 0.28) type = "range";
-      else if (roll < 0.4) type = "speed";
-      else if (roll < 0.45) type = "life";
+      const maxedTypes = new Set();
+      if (this.player.maxBombs  >= MAX_BOMBS)      maxedTypes.add("bomb");
+      if (this.player.bombRange >= MAX_BOMB_RANGE) maxedTypes.add("range");
+      if (this.player.speedMul  >= MAX_SPEED_MUL)  maxedTypes.add("speed");
+      const type = pickItemType(Math.random(), maxedTypes);
       if (type) this.items.push({ row, col, type });
     }
 
@@ -235,10 +236,10 @@ import {
     }
 
     applyItem(type) {
-      if (type === "bomb") this.player.maxBombs = Math.min(8, this.player.maxBombs + 1);
-      else if (type === "range") this.player.bombRange = Math.min(8, this.player.bombRange + 1);
-      else if (type === "speed") this.player.speedMul = Math.min(1.8, this.player.speedMul + 0.15);
-      else if (type === "life") this.player.lives += 1;
+      if      (type === "bomb")  this.player.maxBombs  = Math.min(MAX_BOMBS,      this.player.maxBombs  + 1);
+      else if (type === "range") this.player.bombRange = Math.min(MAX_BOMB_RANGE, this.player.bombRange + 1);
+      else if (type === "speed") this.player.speedMul  = Math.min(MAX_SPEED_MUL,  this.player.speedMul  + 0.15);
+      else if (type === "life")  this.player.lives     += 1;
       this.updateHud();
     }
 

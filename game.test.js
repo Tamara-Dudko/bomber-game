@@ -2,7 +2,9 @@ import { describe, it, expect } from "vitest";
 import {
   COLS, ROWS, CELL, TILE, MAX_LEVEL, HITBOX_INSET,
   PLAYER_SPAWN, ENEMY_SPAWN_CANDIDATES,
+  MAX_BOMBS, MAX_BOMB_RANGE, MAX_SPEED_MUL,
   getLevelConfig, isWallCell, buildGrid, cellCenter, rectsOverlap, dirVec, Entity,
+  pickItemType,
 } from "./game-core.js";
 
 // ---------------------------------------------------------------------------
@@ -214,4 +216,63 @@ describe("Entity", () => {
     expect(r.w).toBe(e.size);
     expect(r.h).toBe(e.size);
   });
+});
+
+// ---------------------------------------------------------------------------
+// power-up cap constants
+// ---------------------------------------------------------------------------
+describe("power-up cap constants", () => {
+  it("MAX_BOMBS is 8",        () => expect(MAX_BOMBS).toBe(8));
+  it("MAX_BOMB_RANGE is 8",   () => expect(MAX_BOMB_RANGE).toBe(8));
+  it("MAX_SPEED_MUL is 1.8",  () => expect(MAX_SPEED_MUL).toBe(1.8));
+});
+
+// ---------------------------------------------------------------------------
+// pickItemType
+// ---------------------------------------------------------------------------
+describe("pickItemType", () => {
+  // baseline — no maxed types
+  it("roll 0.00 returns bomb",   () => expect(pickItemType(0.00)).toBe("bomb"));
+  it("roll 0.13 returns bomb",   () => expect(pickItemType(0.13)).toBe("bomb"));
+  it("roll 0.14 returns range",  () => expect(pickItemType(0.14)).toBe("range"));
+  it("roll 0.27 returns range",  () => expect(pickItemType(0.27)).toBe("range"));
+  it("roll 0.28 returns speed",  () => expect(pickItemType(0.28)).toBe("speed"));
+  it("roll 0.39 returns speed",  () => expect(pickItemType(0.39)).toBe("speed"));
+  it("roll 0.40 returns life",   () => expect(pickItemType(0.40)).toBe("life"));
+  it("roll 0.44 returns life",   () => expect(pickItemType(0.44)).toBe("life"));
+  it("roll 0.45 returns null",   () => expect(pickItemType(0.45)).toBeNull());
+  it("roll 0.99 returns null",   () => expect(pickItemType(0.99)).toBeNull());
+
+  // suppression — maxed types skipped
+  it("maxed bomb: bomb roll → null",
+    () => expect(pickItemType(0.00, new Set(["bomb"]))).toBeNull());
+  it("maxed range: range roll → null",
+    () => expect(pickItemType(0.14, new Set(["range"]))).toBeNull());
+  it("maxed speed: speed roll → null",
+    () => expect(pickItemType(0.28, new Set(["speed"]))).toBeNull());
+
+  // only the matched type is suppressed
+  it("bomb maxed does not suppress range roll",
+    () => expect(pickItemType(0.14, new Set(["bomb"]))).toBe("range"));
+  it("range maxed does not suppress bomb roll",
+    () => expect(pickItemType(0.00, new Set(["range"]))).toBe("bomb"));
+
+  // maybeSpawnItem never adds "life" to maxedTypes, so life always spawns in practice.
+  // pickItemType itself WILL suppress life if a caller explicitly passes it — documented here.
+  it("life roll with bomb/range/speed maxed → life (maybeSpawnItem never passes life in maxedTypes)",
+    () => expect(pickItemType(0.40, new Set(["bomb", "range", "speed"]))).toBe("life"));
+  it("life roll with life explicitly in maxedTypes → null (caller responsibility to avoid this)",
+    () => expect(pickItemType(0.40, new Set(["life"]))).toBeNull());
+
+  // all capped types maxed
+  it("all capped types maxed: bomb roll → null",
+    () => expect(pickItemType(0.00, new Set(["bomb", "range", "speed"]))).toBeNull());
+  it("all capped types maxed: range roll → null",
+    () => expect(pickItemType(0.14, new Set(["bomb", "range", "speed"]))).toBeNull());
+  it("all capped types maxed: speed roll → null",
+    () => expect(pickItemType(0.28, new Set(["bomb", "range", "speed"]))).toBeNull());
+
+  // explicit empty Set is equivalent to omitting the second arg
+  it("explicit empty Set behaves like no second arg",
+    () => expect(pickItemType(0.00, new Set())).toBe("bomb"));
 });
