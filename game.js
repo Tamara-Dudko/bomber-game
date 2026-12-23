@@ -65,6 +65,7 @@ import {
       this.player.y = spawnCenter.y - this.player.size / 2;
       this.player.dir = "down";
       this.player.invulnUntil = performance.now() + LEVEL_START_GRACE;
+      this.player.remoteUntil = 0;
 
       this.enemies = [];
       const spawns = ENEMY_SPAWN_CANDIDATES.slice(0, config.enemyCount);
@@ -533,24 +534,36 @@ import {
       ctx.translate(c.x, c.y + 2);
       ctx.scale(pulse, pulse);
       if (b.remote) {
-        // Cyan glow ring so the player can distinguish remote-detonatable bombs at a glance
-        ctx.strokeStyle = "rgba(0,220,255,0.55)";
-        ctx.lineWidth = 4;
+        // Glowing cyan ring — clearly marks remote-detonatable bombs
+        ctx.shadowColor = "#00ddff";
+        ctx.shadowBlur = 12;
+        ctx.strokeStyle = "#00ddff";
+        ctx.lineWidth = 5;
         ctx.beginPath();
         ctx.arc(0, 0, 18, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.shadowBlur = 0;
       }
-      ctx.fillStyle = "#222";
+      // Remote bombs have a blue body; timed bombs are classic dark
+      ctx.fillStyle = b.remote ? "#1a2a6e" : "#222";
       ctx.beginPath();
       ctx.arc(0, 0, 14, 0, Math.PI * 2);
       ctx.fill();
-      // Remote bombs have a blue fuse; timed bombs have an orange fuse
+      // Remote bombs have a cyan fuse; timed bombs have an orange fuse
       ctx.strokeStyle = b.remote ? "#00ccff" : "#ff8a00";
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(6, -12);
       ctx.lineTo(10, -20);
       ctx.stroke();
+      if (b.remote) {
+        // "R" label leaves no doubt about which bombs are remote-detonatable
+        ctx.fillStyle = "#00ddff";
+        ctx.font = "bold 10px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("R", 0, 1);
+      }
       ctx.restore();
     }
 
