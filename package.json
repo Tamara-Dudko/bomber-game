@@ -1,6 +1,6 @@
 {
   "name": "bomber-game",
-  "version": "1.1",
+  "version": "1.2",
   "type": "module",
   "scripts": {
     "test": "vitest run",

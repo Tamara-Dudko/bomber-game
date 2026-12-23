@@ -3,7 +3,7 @@ import {
   BOMB_TIMER, EXPLOSION_DURATION, PLAYER_SPEED, INVULN_TIME, LEVEL_START_GRACE,
   MAX_LEVEL, HITBOX_INSET, DEATH_DURATION,
   MAX_BOMBS, MAX_BOMB_RANGE, MAX_SPEED_MUL,
-  PLAYER_SPAWN, ENEMY_SPAWN_CANDIDATES,
+  PLAYER_SPAWN, ENEMY_SPAWN_CANDIDATES, REMOTE_DURATION,
   getLevelConfig, buildGrid, cellCenter, rectsOverlap, randomDir, dirVec, Entity,
   pickItemType,
 } from "./game-core.js";
@@ -19,12 +19,15 @@ import {
   const bombCountEl = document.getElementById("bombCount");
   const bombRangeEl = document.getElementById("bombRange");
   const enemyCountEl = document.getElementById("enemyCount");
+  const enemyHudEl   = document.getElementById("enemyHud");
+  const remoteHudEl  = document.getElementById("remoteHud");
+  const remoteTimerEl = document.getElementById("remoteTimer");
   const speedEl = document.getElementById("speed");
   const overlayEl = document.getElementById("overlay");
   const overlayTextEl = document.getElementById("overlayText");
   const restartBtn = document.getElementById("restartBtn");
 
-  const VERSION = "1.1";
+  const VERSION = "1.2";
   const verEl = document.getElementById("version");
   if (verEl) verEl.textContent = `v${VERSION}`;
 
@@ -38,6 +41,7 @@ import {
       this.player.lives = 3;
       this.player.invulnUntil = 0;
       this.player.speedMul = 1;
+      this.player.remoteUntil = 0;
 
       this.keys = {};
       this.spacePressed = false;
@@ -78,12 +82,21 @@ import {
     }
 
     updateHud() {
+      const now = performance.now();
       levelEl.textContent = this.level;
       livesEl.textContent = this.player.lives;
       bombCountEl.textContent = this.player.maxBombs;
       bombRangeEl.textContent = this.player.bombRange;
-      enemyCountEl.textContent = this.enemies.filter((e) => e.alive).length;
       speedEl.textContent = (this.player.speedMul || 1).toFixed(1);
+      if (now < this.player.remoteUntil) {
+        remoteTimerEl.textContent = Math.ceil((this.player.remoteUntil - now) / 1000) + "s";
+        remoteHudEl.style.display = "";
+        enemyHudEl.style.display = "none";
+      } else {
+        enemyCountEl.textContent = this.enemies.filter((e) => e.alive).length;
+        remoteHudEl.style.display = "none";
+        enemyHudEl.style.display = "";
+      }
     }
 
     tileSolid(row, col) {
@@ -168,16 +181,24 @@ import {
       if (this.bombs.some((b) => b.row === row && b.col === col)) return;
       const activeCount = this.bombs.filter((b) => b.owner === "player").length;
       if (activeCount >= this.player.maxBombs) return;
+      const now = performance.now();
       this.bombs.push({
         row,
         col,
-        placedAt: performance.now(),
+        placedAt: now,
         timer: BOMB_TIMER,
         range: this.player.bombRange,
         owner: "player",
         playerInside: true,
         exploded: false,
+        remote: now < this.player.remoteUntil,
       });
+    }
+
+    detonateRemoteBombs() {
+      for (const b of this.bombs) {
+        if (!b.exploded && b.remote) this.explodeBomb(b);
+      }
     }
 
     explodeBomb(bomb) {
@@ -240,10 +261,11 @@ import {
     }
 
     applyItem(type) {
-      if      (type === "bomb")  this.player.maxBombs  = Math.min(MAX_BOMBS,      this.player.maxBombs  + 1);
-      else if (type === "range") this.player.bombRange = Math.min(MAX_BOMB_RANGE, this.player.bombRange + 1);
-      else if (type === "speed") this.player.speedMul  = Math.min(MAX_SPEED_MUL,  this.player.speedMul  + 0.15);
-      else if (type === "life")  this.player.lives     += 1;
+      if      (type === "bomb")   this.player.maxBombs   = Math.min(MAX_BOMBS,      this.player.maxBombs  + 1);
+      else if (type === "range")  this.player.bombRange  = Math.min(MAX_BOMB_RANGE, this.player.bombRange + 1);
+      else if (type === "speed")  this.player.speedMul   = Math.min(MAX_SPEED_MUL,  this.player.speedMul  + 0.15);
+      else if (type === "life")   this.player.lives      += 1;
+      else if (type === "remote") this.player.remoteUntil = performance.now() + REMOTE_DURATION;
       this.updateHud();
     }
 
@@ -274,9 +296,13 @@ import {
       if (this.state !== "playing") return;
       const now = performance.now();
 
-      // bombs
+      // bombs — expire remote powerup first, then auto-explode non-remote bombs
+      if (this.player.remoteUntil > 0 && now >= this.player.remoteUntil) {
+        this.detonateRemoteBombs();
+        this.player.remoteUntil = 0;
+      }
       for (const b of this.bombs) {
-        if (!b.exploded && now - b.placedAt >= b.timer) this.explodeBomb(b);
+        if (!b.exploded && !b.remote && now - b.placedAt >= b.timer) this.explodeBomb(b);
       }
       this.bombs = this.bombs.filter((b) => !b.exploded);
 
@@ -460,17 +486,42 @@ import {
       const c = cellCenter(it.row, it.col);
       ctx.save();
       ctx.translate(c.x, c.y);
-      const colors = { bomb: "#333", range: "#ff7a1a", speed: "#38d174", life: "#ff4d6d" };
+      const colors = { bomb: "#333", range: "#ff7a1a", speed: "#38d174", life: "#ff4d6d", remote: "#1a6b8a" };
       ctx.fillStyle = colors[it.type] || "#fff";
       ctx.beginPath();
       ctx.arc(0, 0, 12, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = "#fff";
-      ctx.font = "bold 13px sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      const label = { bomb: "B", range: "R", speed: "S", life: "+" }[it.type] || "?";
-      ctx.fillText(label, 0, 1);
+      if (it.type === "remote") {
+        // Clock face ring
+        ctx.strokeStyle = "#fff";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 8, 0, Math.PI * 2);
+        ctx.stroke();
+        // Hour hand (~10 o'clock position)
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-3, -4);
+        ctx.stroke();
+        // Minute hand (pointing to 12)
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -6);
+        ctx.stroke();
+        // Centre dot
+        ctx.fillStyle = "#fff";
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 13px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const label = { bomb: "B", range: "R", speed: "S", life: "+" }[it.type] || "?";
+        ctx.fillText(label, 0, 1);
+      }
       ctx.restore();
     }
 
@@ -481,11 +532,20 @@ import {
       ctx.save();
       ctx.translate(c.x, c.y + 2);
       ctx.scale(pulse, pulse);
+      if (b.remote) {
+        // Cyan glow ring so the player can distinguish remote-detonatable bombs at a glance
+        ctx.strokeStyle = "rgba(0,220,255,0.55)";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(0, 0, 18, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.fillStyle = "#222";
       ctx.beginPath();
       ctx.arc(0, 0, 14, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = "#ff8a00";
+      // Remote bombs have a blue fuse; timed bombs have an orange fuse
+      ctx.strokeStyle = b.remote ? "#00ccff" : "#ff8a00";
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(6, -12);
@@ -584,7 +644,7 @@ import {
   }
 
   window.addEventListener("keydown", (e) => {
-    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", "Enter"].includes(e.code)) {
+    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", "Enter", "KeyE"].includes(e.code)) {
       e.preventDefault();
     }
     if (!game) return;
@@ -596,6 +656,9 @@ import {
     if (e.code === "Space" && !game.spacePressed && game.state === "playing") {
       game.spacePressed = true;
       game.placeBomb();
+    }
+    if (e.code === "KeyE" && game.state === "playing" && performance.now() < game.player.remoteUntil) {
+      game.detonateRemoteBombs();
     }
   });
 

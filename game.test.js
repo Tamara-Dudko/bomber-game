@@ -4,7 +4,7 @@ import {
   PLAYER_SPAWN, ENEMY_SPAWN_CANDIDATES,
   MAX_BOMBS, MAX_BOMB_RANGE, MAX_SPEED_MUL,
   getLevelConfig, isWallCell, buildGrid, cellCenter, rectsOverlap, dirVec, Entity,
-  pickItemType,
+  pickItemType, REMOTE_DURATION,
 } from "./game-core.js";
 
 // ---------------------------------------------------------------------------
@@ -222,9 +222,10 @@ describe("Entity", () => {
 // power-up cap constants
 // ---------------------------------------------------------------------------
 describe("power-up cap constants", () => {
-  it("MAX_BOMBS is 8",        () => expect(MAX_BOMBS).toBe(8));
-  it("MAX_BOMB_RANGE is 8",   () => expect(MAX_BOMB_RANGE).toBe(8));
-  it("MAX_SPEED_MUL is 1.8",  () => expect(MAX_SPEED_MUL).toBe(1.8));
+  it("MAX_BOMBS is 8",           () => expect(MAX_BOMBS).toBe(8));
+  it("MAX_BOMB_RANGE is 8",      () => expect(MAX_BOMB_RANGE).toBe(8));
+  it("MAX_SPEED_MUL is 1.8",     () => expect(MAX_SPEED_MUL).toBe(1.8));
+  it("REMOTE_DURATION is 60000", () => expect(REMOTE_DURATION).toBe(60000));
 });
 
 // ---------------------------------------------------------------------------
@@ -240,7 +241,9 @@ describe("pickItemType", () => {
   it("roll 0.39 returns speed",  () => expect(pickItemType(0.39)).toBe("speed"));
   it("roll 0.40 returns life",   () => expect(pickItemType(0.40)).toBe("life"));
   it("roll 0.44 returns life",   () => expect(pickItemType(0.44)).toBe("life"));
-  it("roll 0.45 returns null",   () => expect(pickItemType(0.45)).toBeNull());
+  it("roll 0.45 returns remote", () => expect(pickItemType(0.45)).toBe("remote"));
+  it("roll 0.49 returns remote", () => expect(pickItemType(0.49)).toBe("remote"));
+  it("roll 0.50 returns null",   () => expect(pickItemType(0.50)).toBeNull());
   it("roll 0.99 returns null",   () => expect(pickItemType(0.99)).toBeNull());
 
   // suppression — maxed types skipped
@@ -250,6 +253,8 @@ describe("pickItemType", () => {
     () => expect(pickItemType(0.14, new Set(["range"]))).toBeNull());
   it("maxed speed: speed roll → null",
     () => expect(pickItemType(0.28, new Set(["speed"]))).toBeNull());
+  it("maxed remote: remote roll → null",
+    () => expect(pickItemType(0.45, new Set(["remote"]))).toBeNull());
 
   // only the matched type is suppressed
   it("bomb maxed does not suppress range roll",
@@ -263,6 +268,13 @@ describe("pickItemType", () => {
     () => expect(pickItemType(0.40, new Set(["bomb", "range", "speed"]))).toBe("life"));
   it("life roll with life explicitly in maxedTypes → null (caller responsibility to avoid this)",
     () => expect(pickItemType(0.40, new Set(["life"]))).toBeNull());
+
+  // maybeSpawnItem also never adds "remote" to maxedTypes: remote is time-based (not level-capped),
+  // so each pickup simply resets the 60-second timer and can always drop.
+  it("remote roll with all capped types maxed → remote (maybeSpawnItem never passes remote in maxedTypes)",
+    () => expect(pickItemType(0.45, new Set(["bomb", "range", "speed"]))).toBe("remote"));
+  it("remote roll with remote explicitly in maxedTypes → null (suppression works if caller passes it)",
+    () => expect(pickItemType(0.45, new Set(["remote"]))).toBeNull());
 
   // all capped types maxed
   it("all capped types maxed: bomb roll → null",
