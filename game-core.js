@@ -13,6 +13,7 @@ export const LEVEL_START_GRACE = 1000;
 export const MAX_LEVEL = 10;
 export const HITBOX_INSET = 7;
 export const DEATH_DURATION = 800;
+export const REMOTE_DURATION = 60000;
 
 export const MAX_BOMBS      = 8;
 export const MAX_BOMB_RANGE = 8;
@@ -24,6 +25,7 @@ export function pickItemType(roll, maxedTypes = new Set()) {
   else if (roll < 0.28) type = "range";
   else if (roll < 0.40) type = "speed";
   else if (roll < 0.45) type = "life";
+  else if (roll < 0.50) type = "remote";
   if (type && maxedTypes.has(type)) return null;
   return type;
 }
