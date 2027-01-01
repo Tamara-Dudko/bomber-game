@@ -8,7 +8,80 @@ import {
   CENTER_TOLERANCE, ENEMY_MAX_SPEED, cellKey, getEnemyRoster, enemySpeed, enemySenses,
   pickAwareEnemies, threatsFor, blastCells, dangerCells, canPassBomb, atCellCentre, chooseDirection,
   explosionTiles, lethalTiles, MAX_FRAME_DT,
+  canHurt, keyAction, RESTART_DELAY, DEATH_DURATION,
 } from "./game-core.js";
+
+// ---------------------------------------------------------------------------
+// canHurt
+// ---------------------------------------------------------------------------
+describe("canHurt", () => {
+  it("hurts a playing, vulnerable player", () => {
+    expect(canHurt("playing", 5000, 1000)).toBe(true);
+    expect(canHurt("playing", 1000, 1000)).toBe(true);
+  });
+
+  it("does not hurt during invulnerability", () => {
+    expect(canHurt("playing", 999, 1000)).toBe(false);
+  });
+
+  it("never hurts outside play, so lives cannot go negative", () => {
+    for (const state of ["lost", "won", "levelClear", "paused"]) {
+      expect(canHurt(state, 5000, 0)).toBe(false);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// keyAction
+// ---------------------------------------------------------------------------
+describe("keyAction", () => {
+  const ended = { msSinceEnd: RESTART_DELAY };
+
+  it("maps the in-game keys", () => {
+    expect(keyAction("playing", "Space")).toBe("bomb");
+    expect(keyAction("playing", "KeyE")).toBe("detonate");
+    expect(keyAction("playing", "KeyP")).toBe("pause");
+    expect(keyAction("playing", "Escape")).toBe("pause");
+    expect(keyAction("playing", "Enter")).toBeNull();
+    expect(keyAction("playing", "ArrowLeft")).toBeNull();
+  });
+
+  it("only resumes while paused", () => {
+    expect(keyAction("paused", "KeyP")).toBe("resume");
+    expect(keyAction("paused", "Escape")).toBe("resume");
+    for (const code of ["Space", "Enter", "KeyE"]) {
+      expect(keyAction("paused", code)).toBeNull();
+    }
+  });
+
+  it("continues to the next level on Space or Enter", () => {
+    expect(keyAction("levelClear", "Space")).toBe("nextLevel");
+    expect(keyAction("levelClear", "Enter")).toBe("nextLevel");
+    expect(keyAction("levelClear", "KeyP")).toBeNull();
+  });
+
+  it("restarts from either end screen", () => {
+    for (const state of ["lost", "won"]) {
+      expect(keyAction(state, "Space", ended)).toBe("restart");
+      expect(keyAction(state, "Enter", ended)).toBe("restart");
+      expect(keyAction(state, "KeyE", ended)).toBeNull();
+      expect(keyAction(state, "KeyP", ended)).toBeNull();
+    }
+  });
+
+  it("waits before allowing a restart", () => {
+    expect(keyAction("lost", "Space", { msSinceEnd: RESTART_DELAY - 1 })).toBeNull();
+    expect(keyAction("lost", "Space")).toBeNull();
+    expect(RESTART_DELAY).toBeGreaterThan(DEATH_DURATION);
+  });
+
+  it("ignores held-key repeats and modifier combinations", () => {
+    expect(keyAction("levelClear", "Space", { repeat: true })).toBeNull();
+    expect(keyAction("playing", "Space", { repeat: true })).toBeNull();
+    expect(keyAction("playing", "KeyP", { modified: true })).toBeNull();
+    expect(keyAction("lost", "Enter", { ...ended, modified: true })).toBeNull();
+  });
+});
 
 // ---------------------------------------------------------------------------
 // getLevelConfig

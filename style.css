@@ -60,6 +60,8 @@ canvas {
 
 #overlayText {
   font-size: 42px;
+  white-space: pre-line;
+  text-align: center;
   font-weight: bold;
   color: #ffcf4d;
   text-shadow: 3px 3px #000;

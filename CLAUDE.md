@@ -27,7 +27,7 @@ The codebase is split into two deliberate layers:
 - **Grid layout**: hard walls sit at border cells and all interior cells where both row and col are even. Soft blocks fill the rest stochastically based on `softDensity`.
 - **Spawn safety**: `buildGrid` pre-clears a 3-cell L-shape around every spawn point (player + all 8 enemy candidates) so entities never start inside blocks.
 - **Enemy rendering**: enemies use `drawGhost`; the player uses `drawCharacter`. Both methods live inside the `Game` class in `game.js`. `dirVec` returns cardinal unit vectors (`dx`/`dy` are never both non-zero), so the pupil offset uses separate x (`r*0.09`) and y (`r*0.12`) multipliers to stay within the eye ellipse's axes.
-- **Game state machine** values: `"playing"`, `"levelClear"`, `"dead"`, `"won"`, `"gameover"`.
+- **Game state machine** values: `"playing"`, `"paused"`, `"levelClear"`, `"lost"`, `"won"`.
 - **Version**: defined as the constant `VERSION` in `game.js` and injected into `#version` in the DOM. The canonical version field is in `package.json`.
 
 ## Workflow Rules

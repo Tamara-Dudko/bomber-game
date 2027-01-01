@@ -9,6 +9,7 @@ import {
   ENEMY_TYPES, cellKey, getEnemyRoster, enemySpeed, enemySenses, pickAwareEnemies,
   threatsFor, blastCells, dangerCells, canPassBomb, atCellCentre, chooseDirection,
   explosionTiles, lethalTiles, MAX_FRAME_DT,
+  canHurt, keyAction,
 } from "./game-core.js";
 
 (() => {
@@ -36,7 +37,7 @@ import {
     dodger: ["#f2c014", "#8a6d00"],
   };
 
-  const VERSION = "1.5";
+  const VERSION = "1.6";
   const verEl = document.getElementById("version");
   if (verEl) verEl.textContent = `v${VERSION}`;
 
@@ -53,7 +54,9 @@ import {
       this.player.remoteUntil = 0;
 
       this.keys = {};
-      this.spacePressed = false;
+      // Game clock in ms; it stands still while paused.
+      this.time = 0;
+      this.endedAt = 0;
 
       this.loadLevel(1);
     }
@@ -74,7 +77,7 @@ import {
       this.player.x = spawnCenter.x - this.player.size / 2;
       this.player.y = spawnCenter.y - this.player.size / 2;
       this.player.dir = "down";
-      this.player.invulnUntil = performance.now() + LEVEL_START_GRACE;
+      this.player.invulnUntil = this.time + LEVEL_START_GRACE;
       this.player.remoteUntil = 0;
 
       this.enemies = [];
@@ -90,12 +93,12 @@ import {
       }
 
       this.state = "playing";
-      overlayEl.classList.add("hidden");
+      this.hideOverlay();
       this.updateHud();
     }
 
     updateHud() {
-      const now = performance.now();
+      const now = this.time;
       levelEl.textContent = this.level;
       livesEl.textContent = this.player.lives;
       bombCountEl.textContent = this.player.maxBombs;
@@ -195,7 +198,7 @@ import {
       if (this.bombAt(row, col)) return;
       const activeCount = this.bombs.filter((b) => b.owner === "player").length;
       if (activeCount >= this.player.maxBombs) return;
-      const now = performance.now();
+      const now = this.time;
       this.bombs.push({
         row,
         col,
@@ -224,7 +227,7 @@ import {
     clearBurntCrates() {
       for (const { row, col } of this.burntCrates.values()) {
         this.grid[row][col] = TILE.EMPTY;
-        this.debris.push({ row, col, startedAt: performance.now() });
+        this.debris.push({ row, col, startedAt: this.time });
         this.maybeSpawnItem(row, col);
       }
       this.burntCrates.clear();
@@ -236,7 +239,7 @@ import {
       const { cells, soft, chained } = blastCells(this.grid, bomb, this.bombs);
       for (const crate of soft) this.burntCrates.set(cellKey(crate.row, crate.col), crate);
       for (const other of chained) this.explodeBomb(other);
-      const until = performance.now() + EXPLOSION_DURATION;
+      const until = this.time + EXPLOSION_DURATION;
       this.explosions.push(...explosionTiles(cells, soft, until));
     }
 
@@ -266,23 +269,22 @@ import {
       else if (type === "range")  this.player.bombRange  = Math.min(MAX_BOMB_RANGE, this.player.bombRange + 1);
       else if (type === "speed")  this.player.speedMul   = Math.min(MAX_SPEED_MUL,  this.player.speedMul  + 0.15);
       else if (type === "life")   this.player.lives      += 1;
-      else if (type === "remote") this.player.remoteUntil = performance.now() + REMOTE_DURATION;
+      else if (type === "remote") this.player.remoteUntil = this.time + REMOTE_DURATION;
       this.updateHud();
     }
 
     explosionRectsNow() {
-      return lethalTiles(this.explosions, performance.now())
+      return lethalTiles(this.explosions, this.time)
         .map((e) => ({ x: e.col * CELL, y: e.row * CELL, w: CELL, h: CELL }));
     }
 
     hurtPlayer() {
-      const now = performance.now();
-      if (now < this.player.invulnUntil) return;
+      const now = this.time;
+      if (!canHurt(this.state, now, this.player.invulnUntil)) return;
       this.player.lives -= 1;
       this.updateHud();
       if (this.player.lives <= 0) {
-        this.state = "lost";
-        this.showOverlay("Game Over");
+        this.endGame("lost", "Game Over");
         return;
       }
       const c = cellCenter(PLAYER_SPAWN[0], PLAYER_SPAWN[1]);
@@ -292,8 +294,10 @@ import {
     }
 
     update(dt) {
+      if (this.state === "paused") return;
+      this.time += dt * 1000;
       if (this.state !== "playing") return;
-      const now = performance.now();
+      const now = this.time;
 
       // bombs — expire remote powerup first, then auto-explode non-remote bombs
       if (this.player.remoteUntil > 0 && now >= this.player.remoteUntil) {
@@ -355,8 +359,7 @@ import {
 
       if (this.state === "playing" && this.enemies.length && this.enemies.every((e) => !e.alive)) {
         if (this.level >= MAX_LEVEL) {
-          this.state = "won";
-          this.showOverlay("You Beat All 10 Levels!");
+          this.endGame("won", "You Beat All 10 Levels!");
         } else {
           this.state = "levelClear";
           this.showOverlay(
@@ -392,10 +395,32 @@ import {
       });
     }
 
+    endGame(state, title) {
+      this.state = state;
+      this.endedAt = this.time;
+      this.showOverlay(`${title}\nPress Space or Enter to restart`);
+    }
+
+    pause() {
+      if (this.state !== "playing") return;
+      this.state = "paused";
+      this.showOverlay("Paused\nPress P or Esc to resume", false);
+    }
+
+    resume() {
+      if (this.state !== "paused") return;
+      this.state = "playing";
+      this.hideOverlay();
+    }
+
     showOverlay(text, showRestart = true) {
       overlayTextEl.textContent = text;
       restartBtn.style.display = showRestart ? "" : "none";
       overlayEl.classList.remove("hidden");
+    }
+
+    hideOverlay() {
+      overlayEl.classList.add("hidden");
     }
 
     draw() {
@@ -433,7 +458,7 @@ import {
       for (const it of this.items) this.drawItem(it);
       for (const b of this.bombs) this.drawBomb(b);
 
-      const now = performance.now();
+      const now = this.time;
 
       for (const e of this.explosions) {
         if (e.until <= now) continue;
@@ -529,7 +554,7 @@ import {
 
     drawBomb(b) {
       const c = cellCenter(b.row, b.col);
-      const age = performance.now() - b.placedAt;
+      const age = this.time - b.placedAt;
       const pulse = 1 + 0.12 * Math.sin(age / 100);
       ctx.save();
       ctx.translate(c.x, c.y + 2);
@@ -654,39 +679,55 @@ import {
 
   function startGame() {
     game = new Game();
-    overlayEl.classList.add("hidden");
   }
 
+  const ACTIONS = {
+    pause:     () => game.pause(),
+    resume:    () => game.resume(),
+    bomb:      () => game.placeBomb(),
+    detonate:  () => game.detonateRemoteBombs(),
+    nextLevel: () => game.loadLevel(game.level + 1),
+    restart:   () => startGame(),
+  };
+
   window.addEventListener("keydown", (e) => {
+    const modified = e.ctrlKey || e.metaKey || e.altKey;
     if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", "Enter", "KeyE"].includes(e.code)) {
       e.preventDefault();
     }
     if (!game) return;
-    game.keys[e.code] = true;
-    if (game.state === "levelClear" && (e.code === "Space" || e.code === "Enter")) {
-      game.loadLevel(game.level + 1);
-      return;
-    }
-    if (e.code === "Space" && !game.spacePressed && game.state === "playing") {
-      game.spacePressed = true;
-      game.placeBomb();
-    }
-    if (e.code === "KeyE" && game.state === "playing" && performance.now() < game.player.remoteUntil) {
-      game.detonateRemoteBombs();
-    }
+    // Browser shortcuts must not move the player; their keyup may never arrive.
+    if (!modified) game.keys[e.code] = true;
+    const action = keyAction(game.state, e.code, {
+      repeat: e.repeat,
+      modified,
+      msSinceEnd: game.time - game.endedAt,
+    });
+    if (action) ACTIONS[action]();
   });
 
   window.addEventListener("keyup", (e) => {
     if (!game) return;
     game.keys[e.code] = false;
-    if (e.code === "Space") game.spacePressed = false;
+  });
+
+  // Keyup events are lost once focus leaves, so release everything and pause.
+  function onFocusLost() {
+    if (!game) return;
+    game.keys = {};
+    game.pause();
+  }
+
+  window.addEventListener("blur", onFocusLost);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) onFocusLost();
   });
 
   restartBtn.addEventListener("click", startGame);
 
   let lastTime = performance.now();
   function loop(now) {
-    const dt = Math.min(MAX_FRAME_DT, (now - lastTime) / 1000);
+    const dt = Math.max(0, Math.min(MAX_FRAME_DT, (now - lastTime) / 1000));
     lastTime = now;
     if (game) {
       game.update(dt);
