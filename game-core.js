@@ -19,6 +19,18 @@ export const MAX_BOMBS      = 8;
 export const MAX_BOMB_RANGE = 8;
 export const MAX_SPEED_MUL  = 1.8;
 
+// Enemies turn only this close (px) to a cell centre; the window must exceed one frame of movement.
+export const CENTER_TOLERANCE = 6;
+export const MAX_FRAME_DT     = 0.05;
+export const ENEMY_MAX_SPEED  = 180;
+export const HUNT_CHANCE      = 0.75;
+
+export const ENEMY_TYPES = {
+  basic:  { speedMul: 1.0, chaseMul: 1, hunts: false, avoidsBombs: false, awarenessBonus: 0,    reactionMul: 1 },
+  hunter: { speedMul: 0.9, chaseMul: 1, hunts: true,  avoidsBombs: true,  awarenessBonus: 0,    reactionMul: 1 },
+  dodger: { speedMul: 1.1, chaseMul: 0, hunts: false, avoidsBombs: true,  awarenessBonus: 0.25, reactionMul: 0.6 },
+};
+
 export function pickItemType(roll, maxedTypes = new Set()) {
   let type = null;
   if      (roll < 0.14) type = "bomb";
@@ -49,6 +61,8 @@ export function getLevelConfig(level) {
     enemySpeedBase: ENEMY_BASE_SPEED + (level - 1) * 6,
     chaseBias: Math.min(0.7, 0.35 + (level - 1) * 0.035),
     softDensity: Math.min(0.72, 0.6 + (level - 1) * 0.012),
+    awareness: Math.min(0.75, 0.15 + (level - 1) * 0.07),
+    reactionMs: Math.max(350, 900 - (level - 1) * 60),
   };
 }
 
@@ -72,14 +86,14 @@ export function buildGrid(level) {
   const grid = [];
   const clearCells = new Set();
   for (const spot of [PLAYER_SPAWN, ...ENEMY_SPAWN_CANDIDATES]) {
-    for (const [r, c] of spawnClearCells(spot)) clearCells.add(`${r},${c}`);
+    for (const [r, c] of spawnClearCells(spot)) clearCells.add(cellKey(r, c));
   }
   for (let r = 0; r < ROWS; r++) {
     const row = [];
     for (let c = 0; c < COLS; c++) {
       if (isWallCell(r, c)) {
         row.push(TILE.WALL);
-      } else if (clearCells.has(`${r},${c}`)) {
+      } else if (clearCells.has(cellKey(r, c))) {
         row.push(TILE.EMPTY);
       } else if (Math.random() < softDensity) {
         row.push(TILE.SOFT);
@@ -113,6 +127,183 @@ export function dirVec(dir) {
     case "right": return { dx: 1, dy: 0 };
     default:      return { dx: 0, dy: 0 };
   }
+}
+
+export function cellKey(row, col) {
+  return `${row},${col}`;
+}
+
+export function getEnemyRoster(level) {
+  const { enemyCount } = getLevelConfig(level);
+  const hunters = level >= 7 ? 2 : level >= 3 ? 1 : 0;
+  const dodgers = level >= 8 ? 2 : level >= 5 ? 1 : 0;
+  return [
+    ...Array(hunters).fill("hunter"),
+    ...Array(dodgers).fill("dodger"),
+    ...Array(enemyCount - hunters - dodgers).fill("basic"),
+  ];
+}
+
+export function enemySpeed(speedBase, type, rng = Math.random) {
+  return Math.min(ENEMY_MAX_SPEED, (speedBase + rng() * 40) * ENEMY_TYPES[type].speedMul);
+}
+
+export function enemySenses(config, type) {
+  const { avoidsBombs, awarenessBonus, reactionMul } = ENEMY_TYPES[type];
+  return {
+    awareness: avoidsBombs ? Math.min(0.85, config.awareness + awarenessBonus) : 0,
+    reactionMs: config.reactionMs * reactionMul,
+  };
+}
+
+export function pickAwareEnemies(enemies, chanceOf, rng = Math.random) {
+  return new Set(enemies.filter((e) => rng() < chanceOf(e)));
+}
+
+// Remote bombs are never threats: they have no timer, so enemies would avoid them forever.
+export function threatsFor(bombs, enemy, now, reactionMs) {
+  return bombs.filter(
+    (b) => !b.exploded && !b.remote && b.aware.has(enemy) && now - b.placedAt >= reactionMs
+  );
+}
+
+export function blastCells(grid, bomb, bombs) {
+  const cells = [{ row: bomb.row, col: bomb.col }];
+  const soft = [];
+  const chained = [];
+  for (const [dr, dc] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+    for (let i = 1; i <= bomb.range; i++) {
+      const row = bomb.row + dr * i;
+      const col = bomb.col + dc * i;
+      if (row < 0 || col < 0 || row >= ROWS || col >= COLS) break;
+      if (grid[row][col] === TILE.WALL) break;
+      cells.push({ row, col });
+      if (grid[row][col] === TILE.SOFT) {
+        soft.push({ row, col });
+        break;
+      }
+      const other = bombs.find((b) => b.row === row && b.col === col && !b.exploded);
+      if (other) {
+        chained.push(other);
+        break;
+      }
+    }
+  }
+  return { cells, soft, chained };
+}
+
+// A crate absorbs the blast: its cell burns on screen but hurts no one.
+export function explosionTiles(cells, soft, until) {
+  const crates = new Set(soft.map(({ row, col }) => cellKey(row, col)));
+  return cells.map(({ row, col }) => ({ row, col, until, lethal: !crates.has(cellKey(row, col)) }));
+}
+
+export function lethalTiles(tiles, now) {
+  return tiles.filter((t) => t.lethal && t.until > now);
+}
+
+// Replays the detonations in order. A burnt crate still shields its whole chain reaction,
+// but not bombs that go off later.
+export function dangerCells(grid, threats, bombs) {
+  if (threats.length === 0) return new Set();
+  const tiles = grid.map((row) => [...row]);
+  const danger = new Set();
+  let live = bombs;
+  let burnt = [];
+  const detonate = (bomb) => {
+    if (!live.includes(bomb)) return;
+    live = live.filter((b) => b !== bomb);
+    const { cells, soft, chained } = blastCells(tiles, bomb, live);
+    for (const { row, col } of cells) danger.add(cellKey(row, col));
+    burnt.push(...soft);
+    chained.forEach(detonate);
+  };
+  for (const threat of [...threats].sort((a, b) => a.placedAt - b.placedAt)) {
+    detonate(threat);
+    for (const { row, col } of burnt) tiles[row][col] = TILE.EMPTY;
+    burnt = [];
+  }
+  return danger;
+}
+
+// An enemy standing on a bomb may walk off either side; otherwise it may only back away.
+export function canPassBomb(entity, x, y, row, col) {
+  if (entity.centerRow === row && entity.centerCol === col) return true;
+  const bomb = cellCenter(row, col);
+  const distance = (px, py) =>
+    Math.abs(px + entity.size / 2 - bomb.x) + Math.abs(py + entity.size / 2 - bomb.y);
+  return distance(x, y) > distance(entity.x, entity.y);
+}
+
+export function atCellCentre(entity, tolerance = CENTER_TOLERANCE) {
+  const c = cellCenter(entity.centerRow, entity.centerCol);
+  return (
+    Math.abs(entity.x + entity.size / 2 - c.x) <= tolerance &&
+    Math.abs(entity.y + entity.size / 2 - c.y) <= tolerance
+  );
+}
+
+function neighbours({ row, col }) {
+  return ["up", "down", "left", "right"].map((dir) => {
+    const { dx, dy } = dirVec(dir);
+    return { dir, row: row + dy, col: col + dx };
+  });
+}
+
+// First direction on the shortest path from `from` to a goal cell, or null if none is reachable.
+function firstStep(from, isGoal, isBlocked) {
+  const seen = new Set([cellKey(from.row, from.col)]);
+  const queue = [{ ...from, first: null }];
+  for (const node of queue) {
+    for (const next of neighbours(node)) {
+      const key = cellKey(next.row, next.col);
+      if (seen.has(key) || isBlocked(next.row, next.col)) continue;
+      seen.add(key);
+      const first = node.first ?? next.dir;
+      if (isGoal(next.row, next.col)) return first;
+      queue.push({ row: next.row, col: next.col, first });
+    }
+  }
+  return null;
+}
+
+// `blocked` must return true outside the map, which bounds the path search.
+export function chooseDirection({
+  from, target, dir, repick, blocked, danger, chaseBias, hunts, rng = Math.random,
+}) {
+  const pick = (list) => list[Math.floor(rng() * list.length)].dir;
+  const isSafe = (row, col) => !danger.has(cellKey(row, col));
+  const open = neighbours(from).filter((n) => !blocked(n.row, n.col));
+  if (open.length === 0) return "none";
+
+  if (!isSafe(from.row, from.col)) {
+    const escape = firstStep(from, isSafe, blocked);
+    if (escape) return escape;
+    return open.some((n) => n.dir === dir) ? dir : pick(open);
+  }
+
+  const safe = open.filter((n) => isSafe(n.row, n.col));
+  if (safe.length === 0) return "none";
+
+  if (hunts && rng() < HUNT_CHANCE) {
+    // the target's own cell may hold a bomb, so it never blocks the search
+    const isTarget = (row, col) => row === target.row && col === target.col;
+    const step = firstStep(
+      from,
+      isTarget,
+      (row, col) => !isTarget(row, col) && (blocked(row, col) || !isSafe(row, col))
+    );
+    if (safe.some((n) => n.dir === step)) return step;
+  }
+
+  if (!repick && safe.some((n) => n.dir === dir)) return dir;
+
+  if (rng() < chaseBias) {
+    const distance = (c) => Math.abs(c.row - target.row) + Math.abs(c.col - target.col);
+    const closer = safe.filter((n) => distance(n) < distance(from));
+    if (closer.length) return pick(closer);
+  }
+  return pick(safe);
 }
 
 export class Entity {
