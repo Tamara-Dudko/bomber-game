@@ -5,6 +5,9 @@ import {
   MAX_BOMBS, MAX_BOMB_RANGE, MAX_SPEED_MUL,
   getLevelConfig, isWallCell, buildGrid, cellCenter, rectsOverlap, dirVec, Entity,
   pickItemType, REMOTE_DURATION,
+  CENTER_TOLERANCE, ENEMY_MAX_SPEED, cellKey, getEnemyRoster, enemySpeed, enemySenses,
+  pickAwareEnemies, threatsFor, blastCells, dangerCells, canPassBomb, atCellCentre, chooseDirection,
+  explosionTiles, lethalTiles, MAX_FRAME_DT,
 } from "./game-core.js";
 
 // ---------------------------------------------------------------------------
@@ -287,4 +290,294 @@ describe("pickItemType", () => {
   // explicit empty Set is equivalent to omitting the second arg
   it("explicit empty Set behaves like no second arg",
     () => expect(pickItemType(0.00, new Set())).toBe("bomb"));
+});
+
+// ---------------------------------------------------------------------------
+// enemy helpers
+// ---------------------------------------------------------------------------
+
+// "#" wall, "x" soft block, "." empty
+const toGrid = (rows) =>
+  rows.map((row) => [...row].map((ch) => (ch === "#" ? TILE.WALL : ch === "x" ? TILE.SOFT : TILE.EMPTY)));
+
+const bombAt = (row, col, extra = {}) => ({
+  row, col, range: 2, placedAt: 0, remote: false, exploded: false, aware: new Set(), ...extra,
+});
+
+describe("enemy level tuning", () => {
+  it("level 1 is forgiving", () => {
+    expect(getLevelConfig(1).awareness).toBeCloseTo(0.15);
+    expect(getLevelConfig(1).reactionMs).toBe(900);
+  });
+
+  it("awareness rises and reaction shortens, within limits", () => {
+    for (let l = 2; l <= MAX_LEVEL; l++) {
+      const prev = getLevelConfig(l - 1);
+      const next = getLevelConfig(l);
+      expect(next.awareness).toBeGreaterThanOrEqual(prev.awareness);
+      expect(next.awareness).toBeLessThanOrEqual(0.75);
+      expect(next.reactionMs).toBeLessThanOrEqual(prev.reactionMs);
+      expect(next.reactionMs).toBeGreaterThanOrEqual(350);
+    }
+  });
+});
+
+describe("getEnemyRoster", () => {
+  const count = (level, type) => getEnemyRoster(level).filter((t) => t === type).length;
+
+  it("matches enemyCount on every level", () => {
+    for (let l = 1; l <= MAX_LEVEL; l++) {
+      expect(getEnemyRoster(l).length).toBe(getLevelConfig(l).enemyCount);
+    }
+  });
+
+  it("introduces hunters at level 3 and dodgers at level 5", () => {
+    expect([count(2, "hunter"), count(3, "hunter"), count(7, "hunter")]).toEqual([0, 1, 2]);
+    expect([count(4, "dodger"), count(5, "dodger"), count(8, "dodger")]).toEqual([0, 1, 2]);
+  });
+
+  it("lists hunters first, then dodgers, then basics", () => {
+    expect(getEnemyRoster(10)).toEqual(
+      ["hunter", "hunter", "dodger", "dodger", "basic", "basic", "basic", "basic"]
+    );
+  });
+});
+
+describe("enemySpeed / enemySenses", () => {
+  it("applies the type multiplier", () => {
+    expect(enemySpeed(100, "basic", () => 0)).toBeCloseTo(100);
+    expect(enemySpeed(100, "hunter", () => 0)).toBeCloseTo(90);
+    expect(enemySpeed(100, "dodger", () => 0)).toBeCloseTo(110);
+  });
+
+  it("caps speed", () => {
+    expect(enemySpeed(500, "dodger", () => 1)).toBe(ENEMY_MAX_SPEED);
+  });
+
+  it("dodger notices more and reacts faster, with awareness capped", () => {
+    const config = { awareness: 0.7, reactionMs: 500 };
+    expect(enemySenses(config, "hunter")).toEqual({ awareness: 0.7, reactionMs: 500 });
+    expect(enemySenses(config, "dodger")).toEqual({ awareness: 0.85, reactionMs: 300 });
+  });
+
+  it("basic enemies never notice bombs, on any level", () => {
+    for (let l = 1; l <= MAX_LEVEL; l++) {
+      const { awareness } = enemySenses(getLevelConfig(l), "basic");
+      expect(pickAwareEnemies(["a"], () => awareness, () => 0).size).toBe(0);
+    }
+  });
+});
+
+describe("pickAwareEnemies / threatsFor", () => {
+  it("keeps the enemies whose roll is under their chance", () => {
+    const rolls = [0.1, 0.9, 0.4];
+    const aware = pickAwareEnemies(["a", "b", "c"], () => 0.5, () => rolls.shift());
+    expect([...aware]).toEqual(["a", "c"]);
+  });
+
+  it("only noticed, timed, live bombs count, after the reaction delay", () => {
+    const enemy = {};
+    const aware = new Set([enemy]);
+    const seen = bombAt(1, 1, { aware });
+    const bombs = [
+      seen,
+      bombAt(1, 2, { aware, remote: true }),
+      bombAt(1, 3, { aware, exploded: true }),
+      bombAt(1, 4),
+      bombAt(1, 5, { aware, placedAt: 1 }),
+    ];
+    expect(threatsFor(bombs, enemy, 500, 500)).toEqual([seen]);
+  });
+});
+
+describe("blastCells", () => {
+  const keys = (cells) => cells.map(({ row, col }) => cellKey(row, col)).sort();
+
+  it("stops before walls and on soft blocks without changing the grid", () => {
+    const rows = ["#####", "#.x.#", "#...#", "#...#", "#####"];
+    const grid = toGrid(rows);
+    const bomb = bombAt(1, 1, { range: 3 });
+    const { cells, soft, chained } = blastCells(grid, bomb, [bomb]);
+    expect(keys(cells)).toEqual(["1,1", "1,2", "2,1", "3,1"]);
+    expect(soft).toEqual([{ row: 1, col: 2 }]);
+    expect(chained).toEqual([]);
+    expect(grid).toEqual(toGrid(rows));
+  });
+
+  it("stops a ray on another bomb and reports it", () => {
+    const grid = toGrid(["######", "#....#", "######"]);
+    const first = bombAt(1, 1, { range: 3 });
+    const second = bombAt(1, 2);
+    const { cells, chained } = blastCells(grid, first, [first, second]);
+    expect(keys(cells)).toEqual(["1,1", "1,2"]);
+    expect(chained).toEqual([second]);
+  });
+});
+
+describe("dangerCells", () => {
+  it("is empty with no threats", () => {
+    expect(dangerCells(toGrid(["###", "#.#", "###"]), [], []).size).toBe(0);
+  });
+
+  it("follows chain reactions into unnoticed remote bombs", () => {
+    const grid = toGrid(["#######", "#.....#", "#######"]);
+    const first = bombAt(1, 1, { range: 1 });
+    const second = bombAt(1, 2, { range: 2, remote: true });
+    const danger = dangerCells(grid, [first], [first, second]);
+    expect([...danger].sort()).toEqual(["1,1", "1,2", "1,3", "1,4"]);
+  });
+
+  it("lets a chained blast pass back through the spent bomb", () => {
+    const grid = toGrid(["#########", "#.......#", "#########"]);
+    const first = bombAt(1, 3, { range: 1 });
+    const second = bombAt(1, 4, { range: 3 });
+    expect(dangerCells(grid, [first], [first, second]).has("1,1")).toBe(true);
+  });
+
+  it("lets a later blast pass through a crate an earlier one burnt", () => {
+    const rows = ["######", "#.x..#", "######"];
+    const grid = toGrid(rows);
+    const early = bombAt(1, 1, { range: 1 });
+    const late = bombAt(1, 3, { range: 2, placedAt: 100 });
+    expect(dangerCells(grid, [late, early], [early, late]).has("1,1")).toBe(true);
+    expect(grid).toEqual(toGrid(rows));
+  });
+});
+
+describe("crates absorb the blast", () => {
+  it("marks only the crate's tile as harmless", () => {
+    const tiles = explosionTiles([{ row: 1, col: 1 }, { row: 1, col: 2 }], [{ row: 1, col: 2 }], 500);
+    expect(tiles).toEqual([
+      { row: 1, col: 1, until: 500, lethal: true },
+      { row: 1, col: 2, until: 500, lethal: false },
+    ]);
+  });
+
+  it("only live, lethal tiles can hurt, even where a harmless one overlaps", () => {
+    const harmful = { row: 1, col: 1, until: 500, lethal: true };
+    const tiles = [
+      { row: 1, col: 1, until: 500, lethal: false },
+      harmful,
+      { row: 1, col: 2, until: 100, lethal: true },
+    ];
+    expect(lethalTiles(tiles, 100)).toEqual([harmful]);
+  });
+
+  it("shields the far side from a whole chain reaction", () => {
+    const grid = toGrid(["########", "#.x....#", "########"]);
+    const first = bombAt(1, 3, { range: 1 });
+    const second = bombAt(1, 4, { range: 3 });
+    expect(dangerCells(grid, [first], [first, second]).has("1,1")).toBe(false);
+  });
+});
+
+describe("canPassBomb", () => {
+  it("lets an enemy standing on the bomb leave in any direction", () => {
+    const e = new Entity(1, 1, 100);
+    e.x -= 3;
+    expect(canPassBomb(e, e.x + 2, e.y, 1, 1)).toBe(true);
+    expect(canPassBomb(e, e.x - 2, e.y, 1, 1)).toBe(true);
+  });
+
+  it("only lets an enemy clipping the bomb cell back away", () => {
+    const e = new Entity(1, 1, 100);
+    e.x += 8; // right edge is 1px inside cell [1,2]
+    expect(canPassBomb(e, e.x + 1, e.y, 1, 2)).toBe(false);
+    expect(canPassBomb(e, e.x - 1, e.y, 1, 2)).toBe(true);
+  });
+});
+
+describe("atCellCentre", () => {
+  it("accepts small offsets on both axes and rejects larger ones", () => {
+    const e = new Entity(1, 1, 100);
+    e.x += CENTER_TOLERANCE;
+    expect(atCellCentre(e)).toBe(true);
+    e.y += CENTER_TOLERANCE + 1;
+    expect(atCellCentre(e)).toBe(false);
+  });
+
+  it("window is wider than the longest frame step, so no cell is skipped", () => {
+    expect(2 * CENTER_TOLERANCE).toBeGreaterThanOrEqual(ENEMY_MAX_SPEED * MAX_FRAME_DT);
+  });
+});
+
+describe("chooseDirection", () => {
+  const choose = (rows, options = {}) => {
+    const grid = toGrid(rows);
+    return chooseDirection({
+      from: { row: 1, col: 1 },
+      target: { row: 1, col: 1 },
+      dir: "up",
+      repick: false,
+      blocked: (r, c) => grid[r]?.[c] !== TILE.EMPTY,
+      danger: new Set(),
+      chaseBias: 0,
+      hunts: false,
+      rng: () => 0,
+      ...options,
+    });
+  };
+  const corridor = ["#####", "#...#", "#####"];
+  const open = ["#####", "#...#", "#.#.#", "#...#", "#####"];
+
+  it("returns none when boxed in", () => {
+    expect(choose(["###", "#.#", "###"])).toBe("none");
+  });
+
+  it("waits rather than stepping into danger", () => {
+    expect(choose(corridor, { danger: new Set(["1,2"]) })).toBe("none");
+  });
+
+  it("escapes through danger cells around a corner", () => {
+    const rows = ["#####", "#...#", "###.#", "#####"];
+    expect(choose(rows, { danger: new Set(["1,1", "1,2", "1,3"]) })).toBe("right");
+  });
+
+  it("does not plan an escape through a blocked cell", () => {
+    const rows = ["######", "#.#..#", "#.####", "######"];
+    const from = { row: 1, col: 1 };
+    expect(choose(rows, { from, danger: new Set(["1,1"]) })).toBe("down");
+  });
+
+  it("still moves when there is no safe cell", () => {
+    expect(choose(corridor, { danger: new Set(["1,1", "1,2", "1,3"]) })).toBe("right");
+  });
+
+  it("keeps its heading until it is time to repick", () => {
+    expect(choose(open, { dir: "right" })).toBe("right");
+    expect(choose(open, { dir: "right", repick: true })).toBe("down");
+  });
+
+  it("drops a heading that leads into danger", () => {
+    expect(choose(open, { dir: "right", danger: new Set(["1,2"]) })).toBe("down");
+  });
+
+  it("chases the target when the bias roll passes", () => {
+    const target = { row: 1, col: 3 };
+    expect(choose(open, { target, repick: true, chaseBias: 1 })).toBe("right");
+    expect(choose(open, { target, repick: true, chaseBias: 0 })).toBe("down");
+  });
+
+  it("hunter follows a detour that starts away from the target", () => {
+    const rows = ["#######", "#..#..#", "#.###.#", "#.....#", "#######"];
+    const from = { row: 1, col: 2 };
+    const target = { row: 1, col: 4 };
+    expect(choose(rows, { from, target, hunts: true, dir: "right" })).toBe("left");
+  });
+
+  it("hunter still closes in when the target sits on a bomb", () => {
+    const grid = toGrid(["######", "#....#", "######"]);
+    const blocked = (r, c) => grid[r]?.[c] !== TILE.EMPTY || (r === 1 && c === 4);
+    const from = { row: 1, col: 2 };
+    const target = { row: 1, col: 4 };
+    expect(choose([], { from, target, blocked, hunts: true, dir: "left" })).toBe("right");
+  });
+
+  it("hunter wanders when there is no path or the roll fails", () => {
+    const target = { row: 1, col: 3 };
+    expect(choose(open, { target, hunts: true, dir: "down" })).toBe("right");
+    expect(choose(open, { target, hunts: true, dir: "down", rng: () => 0.9 })).toBe("down");
+    const walled = ["######", "#..#.#", "######"];
+    expect(choose(walled, { target: { row: 1, col: 4 }, hunts: true })).toBe("right");
+  });
 });

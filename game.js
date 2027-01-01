@@ -6,6 +6,9 @@ import {
   PLAYER_SPAWN, ENEMY_SPAWN_CANDIDATES, REMOTE_DURATION,
   getLevelConfig, buildGrid, cellCenter, rectsOverlap, randomDir, dirVec, Entity,
   pickItemType,
+  ENEMY_TYPES, cellKey, getEnemyRoster, enemySpeed, enemySenses, pickAwareEnemies,
+  threatsFor, blastCells, dangerCells, canPassBomb, atCellCentre, chooseDirection,
+  explosionTiles, lethalTiles, MAX_FRAME_DT,
 } from "./game-core.js";
 
 (() => {
@@ -27,7 +30,13 @@ import {
   const overlayTextEl = document.getElementById("overlayText");
   const restartBtn = document.getElementById("restartBtn");
 
-  const VERSION = "1.2";
+  const ENEMY_COLORS = {
+    basic:  ["#8a2be2", "#4b0082"],
+    hunter: ["#e53935", "#8e1b18"],
+    dodger: ["#f2c014", "#8a6d00"],
+  };
+
+  const VERSION = "1.5";
   const verEl = document.getElementById("version");
   if (verEl) verEl.textContent = `v${VERSION}`;
 
@@ -52,10 +61,11 @@ import {
     loadLevel(n) {
       this.level = n;
       const config = getLevelConfig(n);
-      this.chaseBias = config.chaseBias;
+      this.config = config;
       this.grid = buildGrid(n);
       this.bombs = [];
       this.explosions = [];
+      this.burntCrates = new Map();
       this.items = [];
       this.debris = [];
       this.dyingEnemies = [];
@@ -68,11 +78,13 @@ import {
       this.player.remoteUntil = 0;
 
       this.enemies = [];
-      const spawns = ENEMY_SPAWN_CANDIDATES.slice(0, config.enemyCount);
-      for (const [r, c] of spawns) {
+      for (const [i, type] of getEnemyRoster(n).entries()) {
+        const [r, c] = ENEMY_SPAWN_CANDIDATES[i];
         if (this.grid[r][c] !== TILE.EMPTY) continue;
-        const e = new Entity(r, c, config.enemySpeedBase + Math.random() * 40);
+        const e = new Entity(r, c, enemySpeed(config.enemySpeedBase, type));
+        e.type = type;
         e.changeDirAt = 0;
+        e.decidedCell = null;
         e.dir = randomDir();
         this.enemies.push(e);
       }
@@ -106,14 +118,15 @@ import {
       return t === TILE.WALL || t === TILE.SOFT;
     }
 
-    bombBlocksAt(row, col, entity) {
-      for (const b of this.bombs) {
-        if (b.row === row && b.col === col) {
-          if (entity === this.player && b.playerInside) return false;
-          return true;
-        }
-      }
-      return false;
+    bombAt(row, col) {
+      return this.bombs.find((b) => b.row === row && b.col === col);
+    }
+
+    bombBlocksAt(row, col, x, y, entity) {
+      const bomb = this.bombAt(row, col);
+      if (!bomb) return false;
+      if (entity === this.player) return !bomb.playerInside;
+      return !canPassBomb(entity, x, y, row, col);
     }
 
     canOccupy(x, y, size, entity) {
@@ -128,7 +141,7 @@ import {
         const col = Math.floor(px / CELL);
         const row = Math.floor(py / CELL);
         if (this.tileSolid(row, col)) return false;
-        if (this.bombBlocksAt(row, col, entity)) return false;
+        if (this.bombBlocksAt(row, col, x, y, entity)) return false;
       }
       return true;
     }
@@ -179,7 +192,7 @@ import {
       const row = this.player.centerRow;
       const col = this.player.centerCol;
       if (this.grid[row][col] !== TILE.EMPTY) return;
-      if (this.bombs.some((b) => b.row === row && b.col === col)) return;
+      if (this.bombAt(row, col)) return;
       const activeCount = this.bombs.filter((b) => b.owner === "player").length;
       if (activeCount >= this.player.maxBombs) return;
       const now = performance.now();
@@ -193,6 +206,10 @@ import {
         playerInside: true,
         exploded: false,
         remote: now < this.player.remoteUntil,
+        aware: pickAwareEnemies(
+          this.enemies.filter((e) => e.alive),
+          (e) => enemySenses(this.config, e.type).awareness
+        ),
       });
     }
 
@@ -200,44 +217,27 @@ import {
       for (const b of this.bombs) {
         if (!b.exploded && b.remote) this.explodeBomb(b);
       }
+      this.clearBurntCrates();
+    }
+
+    // Called once a whole batch of blasts has resolved, so a crate shields against all of them.
+    clearBurntCrates() {
+      for (const { row, col } of this.burntCrates.values()) {
+        this.grid[row][col] = TILE.EMPTY;
+        this.debris.push({ row, col, startedAt: performance.now() });
+        this.maybeSpawnItem(row, col);
+      }
+      this.burntCrates.clear();
     }
 
     explodeBomb(bomb) {
       if (bomb.exploded) return;
       bomb.exploded = true;
-      const cells = [{ row: bomb.row, col: bomb.col }];
-      const dirs = [
-        [0, 1],
-        [0, -1],
-        [1, 0],
-        [-1, 0],
-      ];
-      for (const [dr, dc] of dirs) {
-        for (let i = 1; i <= bomb.range; i++) {
-          const r = bomb.row + dr * i;
-          const c = bomb.col + dc * i;
-          if (r < 0 || c < 0 || r >= ROWS || c >= COLS) break;
-          const t = this.grid[r][c];
-          if (t === TILE.WALL) break;
-          cells.push({ row: r, col: c });
-          if (t === TILE.SOFT) {
-            this.grid[r][c] = TILE.EMPTY;
-            this.debris.push({ row: r, col: c, startedAt: performance.now() });
-            this.maybeSpawnItem(r, c);
-            break;
-          }
-          // chain react other bombs occupying this cell, then stop this ray
-          const other = this.bombs.find((b) => b.row === r && b.col === c && !b.exploded);
-          if (other) {
-            this.explodeBomb(other);
-            break;
-          }
-        }
-      }
+      const { cells, soft, chained } = blastCells(this.grid, bomb, this.bombs);
+      for (const crate of soft) this.burntCrates.set(cellKey(crate.row, crate.col), crate);
+      for (const other of chained) this.explodeBomb(other);
       const until = performance.now() + EXPLOSION_DURATION;
-      for (const cell of cells) {
-        this.explosions.push({ row: cell.row, col: cell.col, until });
-      }
+      this.explosions.push(...explosionTiles(cells, soft, until));
     }
 
     maybeSpawnItem(row, col) {
@@ -271,9 +271,7 @@ import {
     }
 
     explosionRectsNow() {
-      const now = performance.now();
-      return this.explosions
-        .filter((e) => e.until > now)
+      return lethalTiles(this.explosions, performance.now())
         .map((e) => ({ x: e.col * CELL, y: e.row * CELL, w: CELL, h: CELL }));
     }
 
@@ -305,6 +303,7 @@ import {
       for (const b of this.bombs) {
         if (!b.exploded && !b.remote && now - b.placedAt >= b.timer) this.explodeBomb(b);
       }
+      this.clearBurntCrates();
       this.bombs = this.bombs.filter((b) => !b.exploded);
 
       this.explosions = this.explosions.filter((e) => e.until > now);
@@ -331,16 +330,17 @@ import {
       // enemies
       for (const enemy of this.enemies) {
         if (!enemy.alive) continue;
-        if (now > enemy.changeDirAt) {
-          enemy.dir = this.pickEnemyDir(enemy);
-          enemy.changeDirAt = now + 500 + Math.random() * 700;
+        const cell = cellKey(enemy.centerRow, enemy.centerCol);
+        if (enemy.decidedCell === null || (enemy.decidedCell !== cell && atCellCentre(enemy))) {
+          enemy.dir = this.pickEnemyDir(enemy, now);
+          enemy.decidedCell = cell;
         }
         const vec = dirVec(enemy.dir);
         const prevX = enemy.x,
           prevY = enemy.y;
         this.moveEntity(enemy, vec.dx, vec.dy, dt);
         if (enemy.x === prevX && enemy.y === prevY) {
-          enemy.changeDirAt = 0; // force re-pick next frame
+          enemy.decidedCell = null; // force re-pick next frame
         }
 
         if (explosionRects.some((r) => rectsOverlap(r, enemy.rect()))) {
@@ -370,25 +370,26 @@ import {
       this.updateHud();
     }
 
-    pickEnemyDir(enemy) {
-      const dirs = ["up", "down", "left", "right"];
-      const open = dirs.filter((d) => {
-        const v = dirVec(d);
-        const nx = enemy.x + v.dx * CELL * 0.5;
-        const ny = enemy.y + v.dy * CELL * 0.5;
-        return this.canOccupy(nx, ny, enemy.size, enemy);
+    pickEnemyDir(enemy, now) {
+      const type = ENEMY_TYPES[enemy.type];
+      const { reactionMs } = enemySenses(this.config, enemy.type);
+      const flames = type.avoidsBombs ? lethalTiles(this.explosions, now) : [];
+      const fire = new Set(flames.map((e) => cellKey(e.row, e.col)));
+      const repick = now > enemy.changeDirAt;
+      if (repick) enemy.changeDirAt = now + 500 + Math.random() * 700;
+      return chooseDirection({
+        from: { row: enemy.centerRow, col: enemy.centerCol },
+        target: { row: this.player.centerRow, col: this.player.centerCol },
+        dir: enemy.dir,
+        repick,
+        blocked: (row, col) =>
+          this.tileSolid(row, col) ||
+          Boolean(this.bombAt(row, col)) ||
+          fire.has(cellKey(row, col)),
+        danger: dangerCells(this.grid, threatsFor(this.bombs, enemy, now, reactionMs), this.bombs),
+        chaseBias: this.config.chaseBias * type.chaseMul,
+        hunts: type.hunts,
       });
-      if (open.length === 0) return enemy.dir;
-      if (Math.random() < this.chaseBias) {
-        const toPlayer = [];
-        if (this.player.x > enemy.x + 4) toPlayer.push("right");
-        if (this.player.x < enemy.x - 4) toPlayer.push("left");
-        if (this.player.y > enemy.y + 4) toPlayer.push("down");
-        if (this.player.y < enemy.y - 4) toPlayer.push("up");
-        const biased = toPlayer.filter((d) => open.includes(d));
-        if (biased.length) return biased[Math.floor(Math.random() * biased.length)];
-      }
-      return open[Math.floor(Math.random() * open.length)];
     }
 
     showOverlay(text, showRestart = true) {
@@ -452,7 +453,7 @@ import {
       }
 
       for (const enemy of this.enemies) {
-        if (enemy.alive) this.drawGhost(enemy, "#8a2be2", "#4b0082");
+        if (enemy.alive) this.drawGhost(enemy, ...ENEMY_COLORS[enemy.type]);
       }
 
       // Enemy death animation: on-fire flicker then ash fade
@@ -685,7 +686,7 @@ import {
 
   let lastTime = performance.now();
   function loop(now) {
-    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    const dt = Math.min(MAX_FRAME_DT, (now - lastTime) / 1000);
     lastTime = now;
     if (game) {
       game.update(dt);
