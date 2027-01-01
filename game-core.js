@@ -14,6 +14,8 @@ export const MAX_LEVEL = 10;
 export const HITBOX_INSET = 7;
 export const DEATH_DURATION = 800;
 export const REMOTE_DURATION = 60000;
+// Longer than DEATH_DURATION, so mashing Space doesn't skip the end screen.
+export const RESTART_DELAY = 1000;
 
 export const MAX_BOMBS      = 8;
 export const MAX_BOMB_RANGE = 8;
@@ -40,6 +42,31 @@ export function pickItemType(roll, maxedTypes = new Set()) {
   else if (roll < 0.50) type = "remote";
   if (type && maxedTypes.has(type)) return null;
   return type;
+}
+
+export function canHurt(state, now, invulnUntil) {
+  return state === "playing" && now >= invulnUntil;
+}
+
+export function keyAction(state, code, { repeat = false, modified = false, msSinceEnd = 0 } = {}) {
+  if (repeat || modified) return null;
+  const confirm = code === "Space" || code === "Enter";
+  const pauseKey = code === "KeyP" || code === "Escape";
+  switch (state) {
+    case "playing":
+      if (pauseKey) return "pause";
+      if (code === "Space") return "bomb";
+      return code === "KeyE" ? "detonate" : null;
+    case "paused":
+      return pauseKey ? "resume" : null;
+    case "levelClear":
+      return confirm ? "nextLevel" : null;
+    case "lost":
+    case "won":
+      return confirm && msSinceEnd >= RESTART_DELAY ? "restart" : null;
+    default:
+      return null;
+  }
 }
 
 export const PLAYER_SPAWN = [1, 1];
