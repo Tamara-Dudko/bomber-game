@@ -2,14 +2,13 @@ import {
   COLS, ROWS, CELL, TILE,
   BOMB_TIMER, EXPLOSION_DURATION, PLAYER_SPEED, INVULN_TIME, LEVEL_START_GRACE,
   MAX_LEVEL, HITBOX_INSET, DEATH_DURATION,
-  MAX_BOMBS, MAX_BOMB_RANGE, MAX_SPEED_MUL,
   PLAYER_SPAWN, ENEMY_SPAWN_CANDIDATES, REMOTE_DURATION,
   getLevelConfig, buildGrid, cellCenter, rectsOverlap, randomDir, dirVec, Entity,
   pickItemType,
   ENEMY_TYPES, cellKey, getEnemyRoster, enemySpeed, enemySenses, pickAwareEnemies,
   threatsFor, blastCells, dangerCells, canPassBomb, atCellCentre, chooseDirection,
   explosionTiles, lethalTiles, MAX_FRAME_DT,
-  canHurt, keyAction,
+  canHurt, keyAction, maxedItemTypes, upgradeStats,
 } from "./game-core.js";
 import { createSfx } from "./audio.js";
 
@@ -38,7 +37,7 @@ import { createSfx } from "./audio.js";
     dodger: ["#f2c014", "#8a6d00"],
   };
 
-  const VERSION = "1.7";
+  const VERSION = "1.8";
   const verEl = document.getElementById("version");
   if (verEl) verEl.textContent = `v${VERSION}`;
 
@@ -111,7 +110,7 @@ import { createSfx } from "./audio.js";
       livesEl.textContent = this.player.lives;
       bombCountEl.textContent = this.player.maxBombs;
       bombRangeEl.textContent = this.player.bombRange;
-      speedEl.textContent = (this.player.speedMul || 1).toFixed(1);
+      speedEl.textContent = (this.player.speedMul || 1).toFixed(2);
       if (now < this.player.remoteUntil) {
         remoteTimerEl.textContent = Math.ceil((this.player.remoteUntil - now) / 1000) + "s";
         remoteHudEl.style.display = "";
@@ -253,11 +252,7 @@ import { createSfx } from "./audio.js";
     }
 
     maybeSpawnItem(row, col) {
-      const maxedTypes = new Set();
-      if (this.player.maxBombs  >= MAX_BOMBS)      maxedTypes.add("bomb");
-      if (this.player.bombRange >= MAX_BOMB_RANGE) maxedTypes.add("range");
-      if (this.player.speedMul  >= MAX_SPEED_MUL)  maxedTypes.add("speed");
-      const type = pickItemType(Math.random(), maxedTypes);
+      const type = pickItemType(Math.random(), maxedItemTypes(this.player, this.level));
       if (type) this.items.push({ row, col, type });
     }
 
@@ -275,11 +270,9 @@ import { createSfx } from "./audio.js";
     }
 
     applyItem(type) {
-      if      (type === "bomb")   this.player.maxBombs   = Math.min(MAX_BOMBS,      this.player.maxBombs  + 1);
-      else if (type === "range")  this.player.bombRange  = Math.min(MAX_BOMB_RANGE, this.player.bombRange + 1);
-      else if (type === "speed")  this.player.speedMul   = Math.min(MAX_SPEED_MUL,  this.player.speedMul  + 0.15);
-      else if (type === "life")   this.player.lives      += 1;
+      if      (type === "life")   this.player.lives      += 1;
       else if (type === "remote") this.player.remoteUntil = this.time + REMOTE_DURATION;
+      else Object.assign(this.player, upgradeStats(this.player, type, this.level));
       this.updateHud();
     }
 
