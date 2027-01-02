@@ -48,8 +48,10 @@ export function canHurt(state, now, invulnUntil) {
   return state === "playing" && now >= invulnUntil;
 }
 
-export function keyAction(state, code, { repeat = false, modified = false, msSinceEnd = 0 } = {}) {
+export function keyAction(state, code, { key, repeat = false, modified = false, msSinceEnd = 0 } = {}) {
   if (repeat || modified) return null;
+  // Mute follows the printed letter (on AZERTY, KeyM types ","); non-Latin layouts use the position.
+  if (/^m$/i.test(key) || (code === "KeyM" && !/^[ -~]$/.test(key))) return "mute";
   const confirm = code === "Space" || code === "Enter";
   const pauseKey = code === "KeyP" || code === "Escape";
   switch (state) {

@@ -11,6 +11,7 @@ import {
   explosionTiles, lethalTiles, MAX_FRAME_DT,
   canHurt, keyAction,
 } from "./game-core.js";
+import { createSfx } from "./audio.js";
 
 (() => {
   "use strict";
@@ -37,11 +38,18 @@ import {
     dodger: ["#f2c014", "#8a6d00"],
   };
 
-  const VERSION = "1.6";
+  const VERSION = "1.7";
   const verEl = document.getElementById("version");
   if (verEl) verEl.textContent = `v${VERSION}`;
 
   let game = null;
+
+  const sfx = createSfx();
+  const muteBtn = document.getElementById("muteBtn");
+  const labelMuteButton = () => {
+    muteBtn.textContent = `Sound: ${sfx.isMuted() ? "Off" : "On"} (M)`;
+  };
+  labelMuteButton();
 
   class Game {
     constructor() {
@@ -214,6 +222,7 @@ import {
           (e) => enemySenses(this.config, e.type).awareness
         ),
       });
+      sfx.play("bomb");
     }
 
     detonateRemoteBombs() {
@@ -258,6 +267,7 @@ import {
         const rect = { x: it.col * CELL, y: it.row * CELL, w: CELL, h: CELL };
         if (rectsOverlap(pr, rect)) {
           this.applyItem(it.type);
+          sfx.play("pickup");
           return false;
         }
         return true;
@@ -281,6 +291,7 @@ import {
     hurtPlayer() {
       const now = this.time;
       if (!canHurt(this.state, now, this.player.invulnUntil)) return;
+      sfx.play("damage");
       this.player.lives -= 1;
       this.updateHud();
       if (this.player.lives <= 0) {
@@ -308,6 +319,8 @@ import {
         if (!b.exploded && !b.remote && now - b.placedAt >= b.timer) this.explodeBomb(b);
       }
       this.clearBurntCrates();
+      // one sound per batch, including chain reactions and remote detonation
+      if (this.bombs.some((b) => b.exploded)) sfx.play("blast");
       this.bombs = this.bombs.filter((b) => !b.exploded);
 
       this.explosions = this.explosions.filter((e) => e.until > now);
@@ -358,6 +371,7 @@ import {
       }
 
       if (this.state === "playing" && this.enemies.length && this.enemies.every((e) => !e.alive)) {
+        sfx.play("levelClear");
         if (this.level >= MAX_LEVEL) {
           this.endGame("won", "You Beat All 10 Levels!");
         } else {
@@ -688,7 +702,13 @@ import {
     detonate:  () => game.detonateRemoteBombs(),
     nextLevel: () => game.loadLevel(game.level + 1),
     restart:   () => startGame(),
+    mute:      () => { sfx.toggleMute(); labelMuteButton(); },
   };
+
+  // The button never takes focus, so Space and Enter stay with the game.
+  muteBtn.addEventListener("mousedown", (e) => e.preventDefault());
+  muteBtn.addEventListener("click", ACTIONS.mute);
+  window.addEventListener("pointerdown", () => sfx.unlock());
 
   window.addEventListener("keydown", (e) => {
     const modified = e.ctrlKey || e.metaKey || e.altKey;
@@ -698,7 +718,9 @@ import {
     if (!game) return;
     // Browser shortcuts must not move the player; their keyup may never arrive.
     if (!modified) game.keys[e.code] = true;
+    sfx.unlock();
     const action = keyAction(game.state, e.code, {
+      key: e.key,
       repeat: e.repeat,
       modified,
       msSinceEnd: game.time - game.endedAt,
