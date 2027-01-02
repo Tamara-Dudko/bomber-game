@@ -82,6 +82,20 @@ canvas {
   background: #ffd96b;
 }
 
+#muteBtn {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 11;
+  padding: 6px 12px;
+  font-size: 13px;
+  border: 1px solid #ffcf4d;
+  border-radius: 6px;
+  background: #2e2e38;
+  color: #ffcf4d;
+  cursor: pointer;
+}
+
 #help {
   margin-top: 10px;
   font-size: 13px;

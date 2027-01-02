@@ -105,6 +105,17 @@ describe("keyAction", () => {
     expect(keyAction("playing", "ArrowLeft")).toBeNull();
   });
 
+  it("mutes from any state", () => {
+    for (const state of ["playing", "paused", "levelClear", "lost", "won"]) {
+      expect(keyAction(state, "KeyM", { key: "m" })).toBe("mute");
+    }
+    expect(keyAction("playing", "Semicolon", { key: "M" })).toBe("mute"); // AZERTY M
+    expect(keyAction("playing", "KeyM", { key: "," })).toBeNull(); // AZERTY comma
+    expect(keyAction("playing", "KeyM", { key: "ь" })).toBe("mute"); // Cyrillic layout
+    expect(keyAction("playing", "KeyM", { repeat: true })).toBeNull();
+    expect(keyAction("playing", "KeyM", { modified: true })).toBeNull();
+  });
+
   it("only resumes while paused", () => {
     expect(keyAction("paused", "KeyP")).toBe("resume");
     expect(keyAction("paused", "Escape")).toBe("resume");
