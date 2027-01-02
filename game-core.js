@@ -93,6 +93,37 @@ export function getLevelConfig(level) {
   };
 }
 
+// Level 1 powerup caps; they rise evenly to the MAX_* values at MAX_LEVEL. Speed is in hundredths.
+const FIRST_CAPS = { bomb: 2, range: 3, speed: 115 };
+
+export function getPowerupCaps(level) {
+  const cap = (first, max) => Math.floor(first + ((max - first) * (Math.min(level, MAX_LEVEL) - 1)) / (MAX_LEVEL - 1));
+  return {
+    bomb: cap(FIRST_CAPS.bomb, MAX_BOMBS),
+    range: cap(FIRST_CAPS.range, MAX_BOMB_RANGE),
+    speed: cap(FIRST_CAPS.speed, Math.round(MAX_SPEED_MUL * 100)) / 100,
+  };
+}
+
+const UPGRADES = {
+  bomb:  { stat: "maxBombs",  step: 1 },
+  range: { stat: "bombRange", step: 1 },
+  speed: { stat: "speedMul",  step: 0.15 },
+};
+
+export function maxedItemTypes(player, level) {
+  const caps = getPowerupCaps(level);
+  return new Set(Object.keys(UPGRADES).filter((type) => player[UPGRADES[type].stat] >= caps[type]));
+}
+
+// The changed stat after a pickup, or {} if the pickup adds nothing.
+export function upgradeStats(player, type, level) {
+  if (!Object.hasOwn(UPGRADES, type)) return {};
+  const { stat, step } = UPGRADES[type];
+  const next = Math.min(getPowerupCaps(level)[type], Math.round((player[stat] + step) * 100) / 100);
+  return next > player[stat] ? { [stat]: next } : {};
+}
+
 export function isWallCell(row, col) {
   if (row <= 0 || col <= 0 || row >= ROWS - 1 || col >= COLS - 1) return true;
   return row % 2 === 0 && col % 2 === 0;

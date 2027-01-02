@@ -9,7 +9,66 @@ import {
   pickAwareEnemies, threatsFor, blastCells, dangerCells, canPassBomb, atCellCentre, chooseDirection,
   explosionTiles, lethalTiles, MAX_FRAME_DT,
   canHurt, keyAction, RESTART_DELAY, DEATH_DURATION,
+  getPowerupCaps, maxedItemTypes, upgradeStats,
 } from "./game-core.js";
+
+// ---------------------------------------------------------------------------
+// level-based powerup limits
+// ---------------------------------------------------------------------------
+const startStats = { maxBombs: 1, bombRange: 2, speedMul: 1 };
+
+describe("getPowerupCaps", () => {
+  it("rises evenly from level 1 to the overall maximums at the last level", () => {
+    const caps = Array.from({ length: MAX_LEVEL }, (_, i) => getPowerupCaps(i + 1));
+    expect(caps.map((c) => c.bomb)).toEqual([2, 2, 3, 4, 4, 5, 6, 6, 7, 8]);
+    expect(caps.map((c) => c.range)).toEqual([3, 3, 4, 4, 5, 5, 6, 6, 7, 8]);
+    expect(caps.map((c) => c.speed)).toEqual([1.15, 1.22, 1.29, 1.36, 1.43, 1.51, 1.58, 1.65, 1.72, 1.8]);
+    expect(caps[MAX_LEVEL - 1]).toEqual({ bomb: MAX_BOMBS, range: MAX_BOMB_RANGE, speed: MAX_SPEED_MUL });
+    expect(getPowerupCaps(MAX_LEVEL + 1)).toEqual(caps[MAX_LEVEL - 1]);
+  });
+});
+
+describe("maxedItemTypes", () => {
+  it("caps nothing at the start", () => {
+    expect(maxedItemTypes(startStats, 1).size).toBe(0);
+  });
+
+  it("suppresses types at the level cap until the cap rises", () => {
+    const atCap = { maxBombs: 2, bombRange: 3, speedMul: 1.15 };
+    expect([...maxedItemTypes(atCap, 1)].sort()).toEqual(["bomb", "range", "speed"]);
+    // level 2 raises only the speed cap
+    expect([...maxedItemTypes(atCap, 2)].sort()).toEqual(["bomb", "range"]);
+    expect([...maxedItemTypes(atCap, 3)]).toEqual([]);
+  });
+});
+
+describe("upgradeStats", () => {
+  it("adds one step below the cap", () => {
+    expect(upgradeStats(startStats, "bomb", 1)).toEqual({ maxBombs: 2 });
+    expect(upgradeStats(startStats, "range", 1)).toEqual({ bombRange: 3 });
+    expect(upgradeStats(startStats, "speed", 1)).toEqual({ speedMul: 1.15 });
+  });
+
+  it("adds nothing at the cap, even if several items were lying around", () => {
+    expect(upgradeStats({ ...startStats, maxBombs: 2 }, "bomb", 1)).toEqual({});
+    expect(upgradeStats({ ...startStats, speedMul: 1.15 }, "speed", 1)).toEqual({});
+  });
+
+  it("stops a step at the cap", () => {
+    expect(upgradeStats({ ...startStats, speedMul: 1.15 }, "speed", 2)).toEqual({ speedMul: 1.22 });
+  });
+
+  it("reaches exactly the overall speed maximum", () => {
+    let player = { ...startStats };
+    for (let i = 0; i < 8; i++) player = { ...player, ...upgradeStats(player, "speed", MAX_LEVEL) };
+    expect(player.speedMul).toBe(MAX_SPEED_MUL);
+  });
+
+  it("leaves life and remote items alone", () => {
+    expect(upgradeStats(startStats, "life", 1)).toEqual({});
+    expect(upgradeStats(startStats, "remote", 1)).toEqual({});
+  });
+});
 
 // ---------------------------------------------------------------------------
 // canHurt
